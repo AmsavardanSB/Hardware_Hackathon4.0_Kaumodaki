@@ -1,0 +1,2753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Build a Wi-Fi camera web server firmware for an AI-Thinker ESP32-CAM using the RHYX-M21-45 (GC2145) camera sensor (no hardware JPEG support).
+
+Purpose: Overhead camera for a robotic arm to detect PCB shape, size (2–3 sizes), and tilt angle on a white A4 sheet using Python OpenCV on my laptop.
+
+Configure the camera for PIXFORMAT_RGB565 at FRAMESIZE_QVGA (320×240) and skip any JPEG-only init checks so it doesn&#39;t crash on boot.
+
+Connect to Wi-Fi using placeholders YOUR_WIFI_SSID and YOUR_WIFI_PASSWORD, and print the assigned IP address over Serial (115200 baud).
+
+Serve a lightweight, low-latency HTTP endpoint at /capture returning the current frame for OpenCV.
+
+Include
+ — CraftifAI Export</title>
+  <style>
+  /* ── Reset & base ──────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { font-size: 15px; }
+  body {
+    background: #0d1117;
+    color: #e2e8f0;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    line-height: 1.65;
+    min-height: 100vh;
+  }
+  a { color: #3ec6ff; }
+
+  /* ── Page wrapper ───────────────────────────────────────────────── */
+  .page { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+
+  /* ── Header ─────────────────────────────────────────────────────── */
+  .export-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 20px 24px;
+    background: linear-gradient(135deg, #161b22 0%, #0d1117 100%);
+    border: 1px solid rgba(62,198,255,.22);
+    border-radius: 12px;
+    margin-bottom: 32px;
+    box-shadow: 0 0 24px rgba(62,198,255,.06);
+  }
+  .brand-logo {
+    width: 40px; height: 40px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #3ec6ff 0%, #01fc4c 100%);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 18px; color: #0d1117; flex-shrink: 0;
+  }
+  .brand-name { font-size: 1.05rem; font-weight: 700; color: #3ec6ff; letter-spacing: .04em; }
+  .chat-title { font-size: 1.15rem; font-weight: 600; color: #e2e8f0; margin-top: 2px; }
+  .meta { font-size: .78rem; color: #64748b; margin-top: 4px; }
+  .meta span { margin-right: 12px; }
+
+  /* ── Messages ───────────────────────────────────────────────────── */
+  .messages {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .msg { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
+
+  /* Avatars */
+  .msg-avatar {
+    flex-shrink: 0;
+    width: 34px; height: 34px;
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: .72rem; font-weight: 700; letter-spacing: .03em;
+  }
+  .user-avatar { background: rgba(62,198,255,.15); color: #3ec6ff; border: 1px solid rgba(62,198,255,.3); order: 2; }
+  .assistant-avatar { background: rgba(1,252,76,.1); color: #01fc4c; border: 1px solid rgba(1,252,76,.25); }
+
+  /* Bubbles */
+  .msg-bubble {
+    max-width: 78%;
+    padding: 12px 16px;
+    border-radius: 12px;
+    font-size: .92rem;
+  }
+  .user-msg { flex-direction: row-reverse; }
+  .user-bubble {
+    background: #1a2233;
+    border: 1px solid rgba(62,198,255,.2);
+    border-radius: 12px 4px 12px 12px;
+  }
+  .assistant-bubble {
+    background: #141a23;
+    border: 1px solid rgba(255,255,255,.07);
+    border-radius: 4px 12px 12px 12px;
+  }
+
+  /* Tool / diff / plain messages (full-width) */
+  .tool-msg, .diff-msg, .plain-msg { flex-direction: column; padding-left: 46px; }
+  .plain-bubble {
+    background: #0f1925; border: 1px solid rgba(255,255,255,.06);
+    border-radius: 8px; padding: 10px 14px; font-size:.88rem; color:#94a3b8;
+  }
+
+  /* ── Inline text ────────────────────────────────────────────────── */
+  .msg-text p { margin-bottom: .5em; }
+  .msg-text p:last-child { margin-bottom: 0; }
+  .msg-text h1,.msg-text h2,.msg-text h3,.msg-text h4,.msg-text h5,.msg-text h6 {
+    margin: .6em 0 .3em; line-height: 1.3;
+    color: #e2e8f0;
+  }
+  .msg-text ul, .msg-text ol { padding-left: 1.4em; margin-bottom: .5em; }
+  .msg-text li { margin-bottom: .2em; }
+  .msg-text blockquote {
+    border-left: 3px solid rgba(62,198,255,.4);
+    padding-left: 12px; margin: .5em 0;
+    color: #94a3b8; font-style: italic;
+  }
+  .msg-text hr { border: none; border-top: 1px solid rgba(255,255,255,.1); margin:.75em 0; }
+  .msg-text code {
+    background: rgba(255,255,255,.08);
+    border-radius: 4px; padding: 1px 5px;
+    font-family: 'Cascadia Code','Fira Code',Consolas,monospace;
+    font-size: .87em; color: #3ec6ff;
+  }
+  .msg-text strong { color: #f8fafc; font-weight: 600; }
+  .msg-text em { color: #94a3b8; }
+  .msg-text a { color: #3ec6ff; }
+
+  /* ── Code blocks ────────────────────────────────────────────────── */
+  .code-block {
+    background: #0a0e14;
+    border: 1px solid rgba(62,198,255,.12);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    margin: 8px 0 4px;
+    font-family: 'Cascadia Code','Fira Code',Consolas,monospace;
+    font-size: .84rem;
+    line-height: 1.55;
+    white-space: pre;
+    color: #cdd6f4;
+  }
+  .code-block code { background: none; padding: 0; border-radius: 0; color: inherit; font-size: inherit; }
+
+  /* ── Tool calls ─────────────────────────────────────────────────── */
+  .tool-call, .tool-result, .reasoning, .diff-details {
+    background: #10161e;
+    border: 1px solid rgba(255,255,255,.07);
+    border-radius: 8px;
+    padding: 2px 0;
+    margin: 4px 0;
+    font-size: .88rem;
+  }
+  .tool-call summary, .tool-result summary, .reasoning summary, .diff-details summary {
+    cursor: pointer;
+    padding: 9px 14px;
+    color: #94a3b8;
+    user-select: none;
+    list-style: none;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .tool-call summary::-webkit-details-marker,
+  .tool-result summary::-webkit-details-marker,
+  .reasoning summary::-webkit-details-marker,
+  .diff-details summary::-webkit-details-marker { display: none; }
+  .tool-call[open] summary,
+  .tool-result[open] summary,
+  .reasoning[open] summary,
+  .diff-details[open] summary { color: #e2e8f0; }
+  .tool-ok summary { color: #4ade80; }
+  .tool-failed summary { color: #f87171; }
+  .reasoning summary { color: #a78bfa; }
+  .reasoning-body { padding: 8px 14px 12px; font-size:.86rem; color:#94a3b8; }
+
+  /* ── Diff ───────────────────────────────────────────────────────── */
+  .diff-chunk { margin: 8px 14px 12px; }
+  .diff-header { font-size:.82rem; color:#64748b; margin-bottom:6px; }
+  .diff-body { font-family:'Cascadia Code','Fira Code',Consolas,monospace; font-size:.83rem; }
+  .diff-remove { background: rgba(248,113,113,.1); color:#fca5a5; padding:0 6px; }
+  .diff-add    { background: rgba(74,222,128,.08); color:#86efac; padding:0 6px; }
+  .diff-note {
+    margin-top: 6px; padding: 6px 10px;
+    background: #0f1925; border: 1px solid rgba(255,255,255,.06);
+    border-left: 3px solid rgba(62,198,255,.4); border-radius: 6px;
+  }
+  .diff-note-label { font-size:.74rem; color:#64748b; margin-bottom:2px; }
+  .diff-note-body {
+    font-family:'Cascadia Code','Fira Code',Consolas,monospace; font-size:.8rem;
+    color:#94a3b8; white-space: pre-wrap; word-break: break-word;
+  }
+
+  /* ── Image note ─────────────────────────────────────────────────── */
+  .img-note { margin-top: 6px; font-size: .82rem; color: #64748b; }
+
+  /* ── Footer ─────────────────────────────────────────────────────── */
+  .category-summary {
+    margin-top: 20px;
+    padding: 14px 16px;
+    border: 1px solid rgba(74,222,128,.35);
+    border-radius: 10px;
+    background: rgba(74,222,128,.06);
+    font-size: .86rem;
+  }
+  .category-summary .cs-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-weight: 600; margin-bottom: 6px; }
+  .category-summary .cs-muted { color: #94a3b8; }
+  .category-summary > div { margin-top: 4px; }
+  .category-summary .code-block { margin-top: 6px; }
+  .export-footer {
+    margin-top: 48px;
+    text-align: center;
+    font-size: .76rem;
+    color: #334155;
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+
+    <div class="export-header">
+      <div class="brand-logo">C</div>
+      <div>
+        <div class="brand-name">CraftifAI</div>
+        <div class="chat-title">Build a Wi-Fi camera web server firmware for an AI-Thinker ESP32-CAM using the RHYX-M21-45 (GC2145) camera sensor (no hardware JPEG support).
+
+Purpose: Overhead camera for a robotic arm to detect PCB shape, size (2–3 sizes), and tilt angle on a white A4 sheet using Python OpenCV on my laptop.
+
+Configure the camera for PIXFORMAT_RGB565 at FRAMESIZE_QVGA (320×240) and skip any JPEG-only init checks so it doesn&#39;t crash on boot.
+
+Connect to Wi-Fi using placeholders YOUR_WIFI_SSID and YOUR_WIFI_PASSWORD, and print the assigned IP address over Serial (115200 baud).
+
+Serve a lightweight, low-latency HTTP endpoint at /capture returning the current frame for OpenCV.
+
+Include
+</div>
+        <div class="meta">
+          <span>🤖 local_openai_proxy/gpt-6.1-sol</span>
+          <span>📅 Started Dec 17, 2026</span>
+          <span>💬 36 messages</span>
+          <span>📤 Exported December 19, 2026 at 12:02 PM</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="messages">
+      
+    <div class="msg user-msg">
+      <div class="msg-avatar user-avatar">U</div>
+      <div class="msg-bubble user-bubble">
+        <div class="msg-text">Build a Wi-Fi camera web server firmware for an AI-Thinker ESP32-CAM using the RHYX-M21-45 (GC2145) camera sensor (no hardware JPEG support).<br><br>Purpose: Overhead camera for a robotic arm to detect PCB shape, size (2–3 sizes), and tilt angle on a white A4 sheet using Python OpenCV on my laptop.<br><br>Configure the camera for PIXFORMAT_RGB565 at FRAMESIZE_QVGA (320×240) and skip any JPEG-only init checks so it doesn&#39;t crash on boot.<br><br>Connect to Wi-Fi using placeholders YOUR_WIFI_SSID and YOUR_WIFI_PASSWORD, and print the assigned IP address over Serial (115200 baud).<br><br>Serve a lightweight, low-latency HTTP endpoint at /capture returning the current frame for OpenCV.<br><br>Include<br></div>
+        
+      </div>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        <div class="msg-text"><p>Should I create a new firmware project, or work on an existing one?</p>
+<ul><li>[Create new project]</li><li>[Use existing project]</li></ul>
+<p>Your message ends at “Include”—please send the remaining requirements, if any.</p>
+<p>I’ll use your requested Wi-Fi placeholders, RGB565 at 320×240, and a 115200-baud serial console. For <code>/capture</code>, I recommend an uncompressed BMP response so OpenCV can decode it without JPEG encoding overhead.</p>
+<p>Please also confirm how the GC2145 is connected: is it plugged directly into the AI-Thinker ESP32-CAM camera connector, or connected through custom wiring? The selected board profile currently describes a generic ESP32-WROOM-32, so I won’t use its pin map for this camera.</p>
+<ul><li>[Use direct camera connector]</li><li>[Describe custom wiring: ___]</li></ul></div>
+      </div>
+    </div>
+
+    <div class="msg user-msg">
+      <div class="msg-avatar user-avatar">U</div>
+      <div class="msg-bubble user-bubble">
+        <div class="msg-text">Create new project<br></div>
+        
+      </div>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_project</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;list_projects&quot;,
+  &quot;project_name&quot;: &quot;&quot;,
+  &quot;template&quot;: &quot;&quot;,
+  &quot;target&quot;: &quot;esp32&quot;,
+  &quot;if_exists&quot;: &quot;&quot;,
+  &quot;project_path&quot;: &quot;&quot;,
+  &quot;filter&quot;: &quot;&quot;,
+  &quot;reference_examples&quot;: &quot;&quot;,
+  &quot;capability&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Found 0 ESP-IDF project(s) in D:\Frimware Directory&#39;\my_firmware</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_project</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;create&quot;,
+  &quot;project_name&quot;: &quot;pcb_camera&quot;,
+  &quot;template&quot;: &quot;standard&quot;,
+  &quot;target&quot;: &quot;esp32&quot;,
+  &quot;if_exists&quot;: &quot;fail&quot;,
+  &quot;project_path&quot;: &quot;&quot;,
+  &quot;filter&quot;: &quot;&quot;,
+  &quot;reference_examples&quot;: &quot;&quot;,
+  &quot;capability&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-failed">
+        <summary>❌ Tool result</summary>
+        <pre class="code-block"><code>Command timed out after 120s</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>ask_user</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;questions&quot;: &quot;[{\&quot;question\&quot;:\&quot;Is the GC2145 plugged directly into the AI-Thinker ESP32-CAM camera connector, or connected using custom wiring? For custom wiring, provide the signal-to-GPIO mapping. The generic ESP32 profile is not sufficient to establish camera wiring.\&quot;,\&quot;header\&quot;:\&quot;Camera connection\&quot;,\&quot;options\&quot;:[{\&quot;label\&quot;:\&quot;Direct camera connector\&quot;,\&quot;description\&quot;:\&quot;The GC2145 module is plugged directly into the AI-Thinker ESP32-CAM camera connector.\&quot;},{\&quot;label\&quot;:\&quot;Custom wiring\&quot;,\&quot;description\&quot;:\&quot;Provide the camera signal-to-GPIO mapping in a text answer.\&quot;}],\&quot;multi_select\&quot;:false},{\&quot;question\&quot;:\&quot;Your original message ended at ‘Include’. Are there additional requirements? Otherwise I will use /capture with an uncompressed BMP response for OpenCV and the Wi-Fi placeholders you requested.\&quot;,\&quot;header\&quot;:\&quot;Remaining requirements\&quot;,\&quot;options\&quot;:[{\&quot;label\&quot;:\&quot;No additional requirements\&quot;,\&quot;description\&quot;:\&quot;Use the requested RGB565 QVGA capture and an uncompressed BMP HTTP response.\&quot;},{\&quot;label\&quot;:\&quot;Add requirements\&quot;,\&quot;description\&quot;:\&quot;Send the remaining portion of your request in a text answer.\&quot;}],\&quot;multi_select\&quot;:false}]&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>User answered the clarifying questions:
+- Camera connection: Direct camera connector
+- Remaining requirements: No additional requirements
+
+[Next step — required] Before creating or editing ANY project files (no project scaffolding, `create_textdoc`, or `update_textdoc` yet): produce the plan. For anything beyond a trivial single-file change, call `strategic_planning` now — it finalizes the plan and creates the task list. Only after the task list exists may you start coding.</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>strategic_planning</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;important_paths&quot;: &quot;pcb_camera&quot;,
+  &quot;mode&quot;: &quot;plan&quot;,
+  &quot;focus&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code># Plan
+## Plan
+1. **Inspect the workspace and toolchain.** Confirm the working directory, existing repository conventions, installed ESP-IDF/Python versions, and the cause of the previous timeout using bounded commands. No existing project files were provided; create a new project without overwriting unrelated content.
+2. **Select a verified SDK/driver combination.** Confirm native GC2145 support, RGB565/QVGA operation, classic ESP32 compatibility, and framebuffer byte ordering before pinning ESP-IDF and `esp32-camera` versions. Do not assume the latest versions are mutually compatible.
+3. **Scaffold the new ESP-IDF project.** Add build definitions, a camera-component dependency declaration, application sources, and configuration defaults following discovered conventions. Target `esp32`, 4 MB flash, DIO/40 MHz, and a 115200-baud UART console. Keep credentials as `YOUR_WIFI_SSID` and `YOUR_WIFI_PASSWORD`.
+4. **Implement camera bring-up and diagnostics.** Use the standard AI-Thinker onboard camera-connector mapping, not the injected generic WROOM peripheral defaults: PWDN=32, RESET=unused, XCLK=0, SCCB SDA=26/SCL=27, D0–D7=5/18/19/21/36/39/34/35, VSYNC=25, HREF=23, PCLK=22. GPIO34–39 are camera inputs; GPIO6–11 remain untouched. Request `PIXFORMAT_RGB565`, `FRAMESIZE_QVGA`, and initially one framebuffer. Default XCLK to 20 MHz unless the verified driver requires otherwise. Log sensor identity, actual frame format/dimensions/length, memory statistics, and initialization errors. Do not add JPEG-capability or OV2640-only startup gates; preserve legitimate driver validation.
+5. **Collect build and hardware evidence.** Build the diagnostic firmware and, when hardware is accessible, capture boot logs and initial frame metadata. Reconcile the requested AI-Thinker hardware with the injected profile reporting no PSRAM. A successful build alone is not proof of working PSRAM or camera wiring.
+6. **Finalize the camera memory strategy from evidence.** Prefer one PSRAM framebuffer only when PSRAM is verified operational; otherwise determine whether the required 153,600-byte RGB565 frame plus DMA/network memory fits reliably in internal RAM. Keep the requested format and resolution unchanged. If they cannot work on the actual hardware, report the blocker rather than silently lowering resolution or switching to JPEG.
+7. **Complete robust frame acquisition.** Apply the selected settings, validate every acquired frame, and guarantee framebuffer return on all paths. Bound capture failures and avoid reset loops for an absent or unsupported sensor. Verify freshness after idle; discard an already queued frame when necessary rather than serving an old image as the current frame.
+8. **Implement Wi-Fi station connectivity.** Use DHCP and the requested credential placeholders. Print the assigned IPv4 address and `/capture` URL after every successful connection. Use event-driven reconnect with capped exponential backoff of 1–30 seconds, without blocking event callbacks or logging credentials. Do not add provisioning, SoftAP, or a static IP.
+9. **Implement streaming BMP serialization.** Convert RGB565 directly to an uncompressed 24-bit BMP using a small reusable row-batch buffer, not a second full-frame image. Expand channels into BMP BGR order, write headers explicitly in little-endian order, include row padding, and emit bottom-up rows. Verify the camera&#39;s RGB565 byte order rather than relying on native `uint16_t` casts. For 320×240, the decoded BMP body should be 230,454 bytes.
+10. **Expose `GET /capture`.** Use ESP-IDF&#39;s HTTP server on port 80, return `image/bmp`, disable caching, and stream using correctly terminated chunked responses without a conflicting `Content-Length`. Allow only one active capture operation, bound socket waits, and release camera resources after disconnects or send failures. Return HTTP 503 when no usable frame is available; do not reboot. Keep server lifecycle and reconnect handling idempotent.
+11. **Verify correctness, latency, and recovery.** Test BMP headers, padding, color conversion, row orientation, malformed frames, and cleanup paths. On hardware, verify OpenCV decoding to a 240×320 BGR image, freshness after idle, repeated captures, client aborts, Wi-Fi loss/recovery, and stable free heap. Measure capture-to-response latency without claiming an unmeasured frame rate.
+12. **Document and provide a laptop smoke test.** Add build/flash/monitor instructions, credential configuration, a small Python requests/OpenCV capture example with timeouts, and troubleshooting for power, camera identification, PSRAM, and boot mode. Explain that GPIO0 is the camera clock during operation and must not remain grounded after flashing. Document that the unauthenticated HTTP endpoint is intended for a trusted LAN, and that PCB size/angle detection and geometric calibration are downstream laptop work.
+
+**Defaults:** No additional requirements or clarification round; direct camera connector; ESP-IDF; BMP rather than JPEG; one framebuffer; no full-frame conversion copy; no microSD, flash-light, BLE, OTA, or automatic sensor mirroring. PSRAM use and driver-specific corrections remain evidence-driven.
+
+**Alternatives:** If the installed toolchain lacks usable GC2145 support, use a verified compatible ESP-IDF/esp32-camera combination in an isolated environment; patch a pinned driver only when a specific defect is demonstrated. If PSRAM is unavailable, use internal RAM only after proving that the exact RGB565/QVGA requirement leaves sufficient DMA and networking headroom; otherwise report the hardware limitation. If hardware is inaccessible, complete build and host-side tests but leave camera/PSRAM behavior explicitly unverified. If streamed BMP performance misses the measured latency target, tune row batching and capture freshness first; offer a documented raw-RGB565 endpoint and matching NumPy decoder only as an optional alternative, retaining the requested OpenCV-friendly /capture behavior.
+
+🗂️ Seeded the task list with 12 step(s) — track progress with the `task_list` tool.</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        <div class="msg-text"><p>The plan is ready for <code>pcb_camera</code>:</p>
+<ul><li>Use the AI-Thinker camera connector mapping and verify GC2145 driver support.</li><li>Capture <strong>RGB565, 320×240</strong>, without JPEG-only startup checks.</li><li>Serve <strong><code>GET /capture</code> as uncompressed BMP</strong>, converting a few rows at a time to avoid a second full-frame buffer.</li><li>Use your Wi-Fi placeholders and print the IP address at <strong>115200 baud</strong>.</li><li>Handle camera and connection failures without reboot loops.</li><li>Check PSRAM availability; keep the requested format and resolution unchanged if memory is insufficient.</li></ul>
+<p>Code will be split between <code>firmware/platforms/esp32/</code> for camera, Wi-Fi and HTTP APIs, <code>firmware/modules/</code> for portable BMP conversion, and <code>firmware/configs/app_config.h</code> for settings. Startup stays in <code>firmware/app/app.c</code>.</p>
+<p>Project creation timed out, so I’ll check what was created before making further changes. Hardware camera operation will remain unverified until tested on the ESP32-CAM.</p>
+<p>Does this align with your vision?</p>
+<ul><li>[Yes, proceed]</li><li>[No, go back]</li></ul></div>
+      </div>
+    </div>
+
+    <div class="msg user-msg">
+      <div class="msg-avatar user-avatar">U</div>
+      <div class="msg-bubble user-bubble">
+        <div class="msg-text">Yes, proceed<br></div>
+        
+      </div>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>tree</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;&quot;,
+  &quot;use_ast&quot;: false
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>/
+  /
+    Frimware Directory&#39;/
+      my_firmware/
+        pcb_camera/
+          main/
+            entry.c
+            firmgen_sources.cmake
+            CMakeLists.txt
+          firmware/
+            configs/
+              build_config.h
+              feature_config.h
+              app_config.h
+              platform_config.h
+            utils/
+              helpers/
+                helpers.c
+                helpers.h
+              logger/
+                logger.h
+                logger.c
+            platforms/
+              esp32/
+                osal_freertos.c
+                .gitkeep
+            app/
+              app.h
+              app.c
+            README.md
+            bsp/
+              board.h
+              board.c
+            osal/
+              osal.h
+          CMakeLists.txt
+          sdkconfig
+          .gitignore
+          sdkconfig.defaults
+          build/
+            CMakeCache.txt
+            flash_args.in
+            ldgen_libraries.in
+            project_description.json
+            app-flash_args
+            components_with_manifests_list.temp.overrides
+            flasher_args.json
+            flash_bootloader_args
+            flash_project_args
+            kconfigs.in
+            config.env
+            flash_app_args
+            cmake_install.cmake
+            compile_commands.json
+            ldgen_libraries
+            partition-table-flash_args
+            build.ninja
+            flash_args
+            bootloader-flash_args
+            kconfigs_projbuild.in</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_project</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;validate&quot;,
+  &quot;project_name&quot;: &quot;&quot;,
+  &quot;template&quot;: &quot;&quot;,
+  &quot;target&quot;: &quot;esp32&quot;,
+  &quot;if_exists&quot;: &quot;&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;filter&quot;: &quot;&quot;,
+  &quot;reference_examples&quot;: &quot;&quot;,
+  &quot;capability&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_project</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;list_examples&quot;,
+  &quot;project_name&quot;: &quot;&quot;,
+  &quot;template&quot;: &quot;&quot;,
+  &quot;target&quot;: &quot;&quot;,
+  &quot;if_exists&quot;: &quot;&quot;,
+  &quot;project_path&quot;: &quot;&quot;,
+  &quot;filter&quot;: &quot;camera&quot;,
+  &quot;reference_examples&quot;: &quot;&quot;,
+  &quot;capability&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>cat</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;paths&quot;: &quot;pcb_camera/firmware/app/app.c,pcb_camera/firmware/app/app.h,pcb_camera/firmware/configs/app_config.h,pcb_camera/sdkconfig.defaults&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Found 2 ESP-IDF examples in 1 categories</code></pre>
+      </details>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>Paths found:
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.h
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.c
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\configs\app_config.h
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\sdkconfig.defaults
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Project &#39;D:\Frimware Directory&#39;\my_firmware\pcb_camera&#39; is valid (standard layout).
+
+TARGET: esp32-wroom-32 (the session&#39;s active board) — served by the esp32 backend.
+
+PROJECT PROFILE: 676 translation units from build/compile_commands.json
+15 source files across 8 directories.
+Layer roles named for 7 of 8 source directories.
+
+Mapped:
+  firmware/app -&gt; app (name match only)
+  firmware/bsp -&gt; bsp (name match only)
+  firmware/configs -&gt; configs (name match only)
+  firmware/osal -&gt; osal (name match only)
+  firmware/platforms/esp32 -&gt; platforms (name match only)
+  firmware/utils/helpers -&gt; utils (name match only)
+  firmware/utils/logger -&gt; utils (name match only)
+
+UNMAPPED — real source we will read, whose architectural role is unknown.
+These are not empty and not excluded; nothing has guessed a role for them:
+  main
+
+Excluded:
+  build (build output)
+
+→ TELL THE USER THIS, in your own words, in your next message and before doing anything else: what kind of project this is, whether FirmGen can work on it, and what you need from them if anything. Do not silently continue.</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_component</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;add&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;component&quot;: &quot;espressif/esp32-camera&quot;,
+  &quot;version&quot;: &quot;&quot;,
+  &quot;query&quot;: &quot;&quot;,
+  &quot;header&quot;: &quot;&quot;,
+  &quot;symbol&quot;: &quot;&quot;,
+  &quot;idf_version&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Added and fetched component: espressif/esp32-camera (managed_components/ populated)
+Dependency installed and downloaded. You can now read its real API: esp32_component api header=&quot;&lt;the component&#39;s header&gt;.h&quot;. Do NOT re-run esp32_component add for &#39;espressif/esp32-camera&#39; — it is already in the manifest.
+Suggested next steps:
+- esp32_build (Rebuild project with new component)</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_component</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;api&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;component&quot;: &quot;espressif/esp32-camera&quot;,
+  &quot;version&quot;: &quot;&quot;,
+  &quot;query&quot;: &quot;&quot;,
+  &quot;header&quot;: &quot;esp_camera.h&quot;,
+  &quot;symbol&quot;: &quot;&quot;,
+  &quot;idf_version&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_project</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;example_show&quot;,
+  &quot;project_name&quot;: &quot;&quot;,
+  &quot;template&quot;: &quot;wifi/getting_started/station&quot;,
+  &quot;target&quot;: &quot;&quot;,
+  &quot;if_exists&quot;: &quot;&quot;,
+  &quot;project_path&quot;: &quot;&quot;,
+  &quot;filter&quot;: &quot;&quot;,
+  &quot;reference_examples&quot;: &quot;&quot;,
+  &quot;capability&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>search_pattern</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;pattern&quot;: &quot;GC2145|JPEG|RGB565|example&quot;,
+  &quot;scope&quot;: &quot;pcb_camera/managed_components/espressif__esp32-camera&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-failed">
+        <summary>❌ Tool result</summary>
+        <pre class="code-block"><code>No files found in scope: pcb_camera/managed_components/espressif__esp32-camera</code></pre>
+      </details>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Found 1 source(s) for &#39;esp_camera.h&#39; — use these exact signatures.
+
+// ===== managed_components/espressif__esp32-camera/driver/include/esp_camera.h =====
+// Copyright 2015-2016 Espressif Systems (Shanghai) PTE LTD
+//
+// Licensed under the Apache License, Version 2.0 (the &quot;License&quot;);
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an &quot;AS IS&quot; BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+/*
+ * Example Use
+ *
+    static camera_config_t camera_example_config = {
+        .pin_pwdn       = PIN_PWDN,
+        .pin_reset      = PIN_RESET,
+        .pin_xclk       = PIN_XCLK,
+        .pin_sccb_sda   = PIN_SIOD,
+        .pin_sccb_scl   = PIN_SIOC,
+        .pin_d7         = PIN_D7,
+        .pin_d6         = PIN_D6,
+        .pin_d5         = PIN_D5,
+        .pin_d4         = PIN_D4,
+        .pin_d3         = PIN_D3,
+        .pin_d2         = PIN_D2,
+        .pin_d1         = PIN_D1,
+        .pin_d0         = PIN_D0,
+        .pin_vsync      = PIN_VSYNC,
+        .pin_href       = PIN_HREF,
+        .pin_pclk       = PIN_PCLK,
+
+        .xclk_freq_hz   = 20000000,
+        .ledc_timer     = LEDC_TIMER_0,
+        .ledc_channel   = LEDC_CHANNEL_0,
+        .pixel_format   = PIXFORMAT_JPEG,
+        .frame_size     = FRAMESIZE_SVGA,
+        .jpeg_quality   = 10,
+        .fb_count       = 2,
+        .grab_mode      = CAMERA_GRAB_WHEN_EMPTY,
+        .jpeg_buffer_size = 0
+    };
+
+    esp_err_t camera_example_init(){
+        return esp_camera_init(&amp;camera_example_config);
+    }
+
+    esp_err_t camera_example_capture(){
+        //capture a frame
+        camera_fb_t * fb = esp_camera_fb_get();
+        if (!fb) {
+            ESP_LOGE(TAG, &quot;Frame buffer could not be acquired&quot;);
+            return ESP_FAIL;
+        }
+
+        //replace this with your own function
+        display_image(fb-&gt;width, fb-&gt;height, fb-&gt;pixformat, fb-&gt;buf, fb-&gt;len);
+
+        //return the frame buffer back to be reused
+        esp_camera_fb_return(fb);
+
+        return ESP_OK;
+    }
+*/
+
+#pragma once
+
+#include &quot;esp_err.h&quot;
+#include &quot;driver/ledc.h&quot;
+#include &quot;sensor.h&quot;
+#include &quot;sys/time.h&quot;
+#include &quot;sdkconfig.h&quot;
+
+/**
+ * @brief define for if chip supports camera
+ */
+#define ESP_CAMERA_SUPPORTED (CONFIG_IDF_TARGET_ESP32 | CONFIG_IDF_TARGET_ESP32S3 | \
+                             CONFIG_IDF_TARGET_ESP32S2 | CONFIG_IDF_TARGET_ESP32S31)
+
+#ifdef __cplusplus
+extern &quot;C&quot; {
+#endif
+
+/**
+ * @brief Configuration structure for camera initialization
+ */
+typedef enum {
+    CAMERA_GRAB_WHEN_EMPTY,         /*!&lt; Fills buffers when they are empty. Less resources but first &#39;fb_count&#39; frames might be old */
+    CAMERA_GRAB_LATEST              /*!&lt; Except when 1 frame buffer is used, queue will always contain the last &#39;fb_count&#39; frames */
+} camera_grab_mode_t;
+
+/**
+ * @brief Camera frame buffer location
+ */
+typedef enum {
+    CAMERA_FB_IN_PSRAM,         /*!&lt; Frame buffer is placed in external PSRAM */
+    CAMERA_FB_IN_DRAM           /*!&lt; Frame buffer is placed in internal DRAM */
+} camera_fb_location_t;
+
+#if CONFIG_CAMERA_CONVERTER_ENABLED
+/**
+ * @brief Camera RGB\YUV conversion mode
+ */
+typedef enum {
+    CONV_DISABLE,
+    RGB565_TO_YUV422,
+
+    YUV422_TO_RGB565,
+    YUV422_TO_YUV420
+} camera_conv_mode_t;
+#endif
+
+/**
+ * @brief Configuration structure for camera initialization
+ */
+typedef struct {
+    int pin_pwdn;                   /*!&lt; GPIO pin for camera power down line */
+    int pin_reset;                  /*!&lt; GPIO pin for camera reset line */
+    int pin_xclk;                   /*!&lt; GPIO pin for camera XCLK line */
+    union {
+        int pin_sccb_sda;           /*!&lt; GPIO pin for camera SDA line */
+        int pin_sscb_sda __attribute__((deprecated(&quot;please use pin_sccb_sda instead&quot;)));           /*!&lt; GPIO pin for camera SDA line (legacy name) */
+    };
+    union {
+        int pin_sccb_scl;           /*!&lt; GPIO pin for camera SCL line */
+        int pin_sscb_scl __attribute__((deprecated(&quot;please use pin_sccb_scl instead&quot;)));           /*!&lt; GPIO pin for camera SCL line (legacy name) */
+    };
+    int pin_d7;                     /*!&lt; GPIO pin for camera D7 line */
+    int pin_d6;                     /*!&lt; GPIO pin for camera D6 line */
+    int pin_d5;                     /*!&lt; GPIO pin for camera D5 line */
+    int pin_d4;                     /*!&lt; GPIO pin for camera D4 line */
+    int pin_d3;                     /*!&lt; GPIO pin for camera D3 line */
+    int pin_d2;                     /*!&lt; GPIO pin for camera D2 line */
+    int pin_d1;                     /*!&lt; GPIO pin for camera D1 line */
+    int pin_d0;                     /*!&lt; GPIO pin for camera D0 line */
+    int pin_vsync;                  /*!&lt; GPIO pin for camera VSYNC line */
+    int pin_href;                   /*!&lt; GPIO pin for camera HREF line */
+    int pin_pclk;                   /*!&lt; GPIO pin for camera PCLK line */
+
+    int xclk_freq_hz;               /*!&lt; Frequency of XCLK signal, in Hz. */
+
+    ledc_timer_t ledc_timer;        /*!&lt; LEDC timer to be used for generating XCLK  */
+    ledc_channel_t ledc_channel;    /*!&lt; LEDC channel to be used for generating XCLK  */
+
+    pixformat_t pixel_format;       /*!&lt; Format of the pixel data: PIXFORMAT_ + YUV422|GRAYSCALE|RGB565|JPEG  */
+    framesize_t frame_size;         /*!&lt; Size of the output image: FRAMESIZE_ + QVGA|CIF|VGA|SVGA|XGA|SXGA|UXGA  */
+
+    int jpeg_quality;               /*!&lt; Quality of JPEG output. 0-63 lower means higher quality  */
+    size_t fb_count;                /*!&lt; Number of frame buffers to be allocated. If more than one, then each frame will be acquired (double speed)  */
+    camera_fb_location_t fb_location; /*!&lt; The location where the frame buffer will be allocated */
+    camera_grab_mode_t grab_mode;   /*!&lt; When buffers should be filled */
+#if CONFIG_CAMERA_CONVERTER_ENABLED
+    camera_conv_mode_t conv_mode;   /*!&lt; RGB&lt;-&gt;YUV Conversion mode */
+#endif
+
+    int sccb_i2c_port;              /*!&lt; If pin_sccb_sda is -1, use the already configured I2C bus by number */
+    size_t jpeg_buffer_size;        /*!&lt; Size of the JPEG frame buffer in bytes. Set to 0 to use the default size */
+} camera_config_t;
+
+/**
+ * @brief Data structure of camera frame buffer
+ */
+typedef struct {
+    uint8_t * buf;              /*!&lt; Pointer to the pixel data */
+    size_t len;                 /*!&lt; Length of the buffer in bytes */
+    size_t width;               /*!&lt; Width of the buffer in pixels */
+    size_t height;              /*!&lt; Height of the buffer in pixels */
+    pixformat_t format;         /*!&lt; Format of the pixel data */
+    struct timeval timestamp;   /*!&lt; Timestamp since boot of the first DMA buffer of the frame */
+} camera_fb_t;
+
+#define ESP_ERR_CAMERA_BASE 0x20000
+#define ESP_ERR_CAMERA_NOT_DETECTED             (ESP_ERR_CAMERA_BASE + 1)
+#define ESP_ERR_CAMERA_FAILED_TO_SET_FRAME_SIZE (ESP_ERR_CAMERA_BASE + 2)
+#define ESP_ERR_CAMERA_FAILED_TO_SET_OUT_FORMAT (ESP_ERR_CAMERA_BASE + 3)
+#define ESP_ERR_CAMERA_NOT_SUPPORTED            (ESP_ERR_CAMERA_BASE + 4)
+
+/**
+ * @brief Initialize the camera driver
+ *
+ * This function detects and configures camera over I2C interface,
+ * allocates framebuffer and DMA buffers,
+ * initializes parallel I2S input, and sets up DMA descriptors.
+ *
+ * Currently this function can only be called once and there is
+ * no way to de-initialize this module.
+ *
+ * @param config  Camera configuration parameters
+ *
+ * @return ESP_OK on success
+ */
+esp_err_t esp_camera_init(const camera_config_t* config);
+
+/**
+ * @brief Deinitialize the camera driver
+ *
+ * @return
+ *      - ESP_OK on success
+ *      - ESP_ERR_INVALID_STATE if the driver hasn&#39;t been initialized yet
+ */
+esp_err_t esp_camera_deinit(void);
+
+/**
+ * @brief Obtain pointer to a frame buffer.
+ *
+ * @return pointer to the frame buffer
+ */
+camera_fb_t* esp_camera_fb_get(void);
+
+/**
+ * @brief Return the frame buffer to be reused again.
+ *
+ * @param fb    Pointer to the frame buffer
+ */
+void esp_camera_fb_return(camera_fb_t * fb);
+
+/**
+ * @brief Get a pointer to the image sensor control structure
+ *
+ * @return pointer to the sensor
+ */
+sensor_t * esp_camera_sensor_get(void);
+
+/**
+ * @brief Save camera settings to non-volatile-storage (NVS)
+ *
+ * @param key   A unique nvs key name for the camera settings
+ */
+esp_err_t esp_camera_save_to_nvs(const char *key);
+
+/**
+ * @brief Load camera settings from non-volatile-storage (NVS)
+ *
+ * @param key   A unique nvs key name for the camera settings
+ */
+esp_err_t esp_camera_load_from_nvs(const char *key);
+
+/**
+ * @brief Return all frame buffers to be reused again.
+ */
+void esp_camera_return_all(void);
+
+/**
+ * @brief Check if there are available frames to be immediately acquired
+ */
+bool esp_camera_available_frames(void);
+
+/**
+ * @brief Enable or disable PSRAM DMA mode at runtime.
+ *
+ * @param enable  True to enable PSRAM DMA mode, false to disable it.
+ * @return
+ * - ESP_OK on success
+ * - ESP_ERR_INVALID_STATE if the camera is not initialized
+ * - Propagated error from reinitialization on failure
+ */
+esp_err_t esp_camera_set_psram_mode(bool enable);
+
+/**
+ * @brief Reinitialize the camera with a new configuration.
+ *
+ * @param config  Updated camera configuration structure
+ * @return
+ * - ESP_OK on success
+ * - ESP_ERR_INVALID_ARG if config is NULL
+ * - Propagated error from deinit or init if they fail
+ */
+esp_err_t esp_camera_reconfigure(const camera_config_t *config);
+
+/**
+ * @brief Get current PSRAM DMA mode state.
+ *
+ * @return True if PSRAM DMA is enabled, false otherwise.
+ */
+bool esp_camera_get_psram_mode(void);
+
+
+#ifdef __cplusplus
+}
+#endif
+
+#include &quot;img_converters.h&quot;
+
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Read example &#39;wifi/getting_started/station&#39; for MECHANICS. No managed-component deps. Take design choices (transport, pins, credentials) from the user — ASK if unspecified; do not inherit the example&#39;s defaults.
+Reference example: wifi/getting_started/station (READ-ONLY — adapt the MECHANICS into firmware/; do NOT copy its app structure or its defaults)
+
+⚠ DECISIONS THIS EXAMPLE BAKES IN — confirm with the user, do NOT adopt silently:
+  - main/Kconfig.projbuild: config ESP_WIFI_PASSWORD
+  - main/Kconfig.projbuild: config ESP_WIFI_SSID
+
+MECHANICS (use for API / struct fields / dependencies / CMake only):
+
+// ===== CMakeLists.txt =====
+# The following five lines of boilerplate have to be in your project&#39;s
+# CMakeLists in this exact order for cmake to work correctly
+cmake_minimum_required(VERSION 3.16)
+
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# &quot;Trim&quot; the build. Include the minimal set of components, main, and anything it depends on.
+idf_build_set_property(MINIMAL_BUILD ON)
+project(wifi_station)
+
+
+// ===== sdkconfig.defaults =====
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+
+
+// ===== main/CMakeLists.txt =====
+idf_component_register(SRCS &quot;station_example_main.c&quot;
+                    PRIV_REQUIRES esp_wifi nvs_flash
+                    INCLUDE_DIRS &quot;.&quot;)
+
+
+// ===== main/Kconfig.projbuild =====
+menu &quot;Example Configuration&quot;
+
+    config ESP_WIFI_SSID
+        string &quot;WiFi SSID&quot;
+        default &quot;myssid&quot;
+        help
+            SSID (network name) for the example to connect to.
+
+    config ESP_WIFI_PASSWORD
+        string &quot;WiFi Password&quot;
+        default &quot;mypassword&quot;
+        help
+            WiFi password (WPA or WPA2) for the example to use.
+
+    choice ESP_WIFI_SAE_MODE
+        prompt &quot;WPA3 SAE mode selection&quot;
+        default ESP_STATION_EXAMPLE_WPA3_SAE_PWE_BOTH
+        help
+            Select mode for SAE as Hunt and Peck, H2E or both.
+        config ESP_STATION_EXAMPLE_WPA3_SAE_PWE_HUNT_AND_PECK
+            bool &quot;HUNT AND PECK&quot;
+        config ESP_STATION_EXAMPLE_WPA3_SAE_PWE_HASH_TO_ELEMENT
+            bool &quot;H2E&quot;
+            depends on ESP_WIFI_ENABLE_SAE_H2E
+        config ESP_STATION_EXAMPLE_WPA3_SAE_PWE_BOTH
+            bool &quot;BOTH&quot;
+            depends on ESP_WIFI_ENABLE_SAE_H2E
+    endchoice
+
+    config ESP_WIFI_PW_ID
+        string &quot;PASSWORD IDENTIFIER&quot;
+        depends on  ESP_STATION_EXAMPLE_WPA3_SAE_PWE_HASH_TO_ELEMENT|| ESP_STATION_EXAMPLE_WPA3_SAE_PWE_BOTH
+        default &quot;&quot;
+        help
+            password identifier for SAE H2E
+
+    config ESP_MAXIMUM_RETRY
+        int &quot;Maximum retry&quot;
+        default 5
+        help
+            Set the Maximum retry to avoid station reconnecting to the AP unlimited when the AP is really inexistent.
+
+    choice ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD
+        prompt &quot;WiFi Scan auth mode threshold&quot;
+        default ESP_WIFI_AUTH_WPA2_PSK
+        help
+            The weakest authmode to accept in the scan mode.
+            This value defaults to ESP_WIFI_AUTH_WPA2_PSK in case password is present and ESP_WIFI_AUTH_OPEN is used.
+            Please select ESP_WIFI_AUTH_WEP/ESP_WIFI_AUTH_WPA_PSK in case AP is operating in WEP/WPA mode.
+
+        config ESP_WIFI_AUTH_OPEN
+            bool &quot;OPEN&quot;
+        config ESP_WIFI_AUTH_WEP
+            bool &quot;WEP&quot;
+        config ESP_WIFI_AUTH_WPA_PSK
+            bool &quot;WPA PSK&quot;
+        config ESP_WIFI_AUTH_WPA2_PSK
+            bool &quot;WPA2 PSK&quot;
+        config ESP_WIFI_AUTH_WPA_WPA2_PSK
+            bool &quot;WPA/WPA2 PSK&quot;
+        config ESP_WIFI_AUTH_WPA3_PSK
+            bool &quot;WPA3 PSK&quot;
+        config ESP_WIFI_AUTH_WPA2_WPA3_PSK
+            bool &quot;WPA2/WPA3 PSK&quot;
+        config ESP_WIFI_AUTH_WAPI_PSK
+            bool &quot;WAPI PSK&quot;
+    endchoice
+
+endmenu
+
+
+// ===== main/station_example_main.c =====
+/* WiFi station Example
+
+   This example code is in the Public Domain (or CC0 licensed, at your option.)
+
+   Unless required by applicable law or agreed to in writing, this
+   software is distributed on an &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR
+   CONDITIONS OF ANY KIND, either express or implied.
+*/
+#include &lt;string.h&gt;
+#include &quot;freertos/FreeRTOS.h&quot;
+#include &quot;freertos/task.h&quot;
+#include &quot;freertos/event_groups.h&quot;
+#include &quot;esp_system.h&quot;
+#include &quot;esp_wifi.h&quot;
+#include &quot;esp_event.h&quot;
+#include &quot;esp_log.h&quot;
+#include &quot;nvs_flash.h&quot;
+
+#include &quot;lwip/err.h&quot;
+#include &quot;lwip/sys.h&quot;
+
+/* The examples use WiFi configuration that you can set via project configuration menu
+
+   If you&#39;d rather not, just change the below entries to strings with
+   the config you want - ie #define EXAMPLE_WIFI_SSID &quot;mywifissid&quot;
+*/
+#define EXAMPLE_ESP_WIFI_SSID      CONFIG_ESP_WIFI_SSID
+#define EXAMPLE_ESP_WIFI_PASS      CONFIG_ESP_WIFI_PASSWORD
+#define EXAMPLE_ESP_MAXIMUM_RETRY  CONFIG_ESP_MAXIMUM_RETRY
+
+#if CONFIG_ESP_STATION_EXAMPLE_WPA3_SAE_PWE_HUNT_AND_PECK
+#define ESP_WIFI_SAE_MODE WPA3_SAE_PWE_HUNT_AND_PECK
+#define EXAMPLE_H2E_IDENTIFIER &quot;&quot;
+#elif CONFIG_ESP_STATION_EXAMPLE_WPA3_SAE_PWE_HASH_TO_ELEMENT
+#define ESP_WIFI_SAE_MODE WPA3_SAE_PWE_HASH_TO_ELEMENT
+#define EXAMPLE_H2E_IDENTIFIER CONFIG_ESP_WIFI_PW_ID
+#elif CONFIG_ESP_STATION_EXAMPLE_WPA3_SAE_PWE_BOTH
+#define ESP_WIFI_SAE_MODE WPA3_SAE_PWE_BOTH
+#define EXAMPLE_H2E_IDENTIFIER CONFIG_ESP_WIFI_PW_ID
+#endif
+#if CONFIG_ESP_WIFI_AUTH_OPEN
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_OPEN
+#elif CONFIG_ESP_WIFI_AUTH_WEP
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WEP
+#elif CONFIG_ESP_WIFI_AUTH_WPA_PSK
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WPA_PSK
+#elif CONFIG_ESP_WIFI_AUTH_WPA2_PSK
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WPA2_PSK
+#elif CONFIG_ESP_WIFI_AUTH_WPA_WPA2_PSK
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WPA_WPA2_PSK
+#elif CONFIG_ESP_WIFI_AUTH_WPA3_PSK
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WPA3_PSK
+#elif CONFIG_ESP_WIFI_AUTH_WPA2_WPA3_PSK
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WPA2_WPA3_PSK
+#elif CONFIG_ESP_WIFI_AUTH_WAPI_PSK
+#define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WAPI_PSK
+#endif
+
+/* FreeRTOS event group to signal when we are connected*/
+static EventGroupHandle_t s_wifi_event_group;
+
+/* The event group allows multiple bits for each event, but we only care about two events:
+ * - we are connected to the AP with an IP
+ * - we failed to connect after the maximum amount of retries */
+#define WIFI_CONNECTED_BIT BIT0
+#define WIFI_FAIL_BIT      BIT1
+
+static const char *TAG = &quot;wifi station&quot;;
+
+static int s_retry_num = 0;
+
+
+static void event_handler(void* arg, esp_event_base_t event_base,
+                                int32_t event_id, void* event_data)
+{
+    if (event_base == WIFI_EVENT &amp;&amp; event_id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (event_base == WIFI_EVENT &amp;&amp; event_id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (s_retry_num &lt; EXAMPLE_ESP_MAXIMUM_RETRY) {
+            esp_wifi_connect();
+            s_retry_num++;
+            ESP_LOGI(TAG, &quot;retry to connect to the AP&quot;);
+        } else {
+            xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+        }
+        ESP_LOGI(TAG,&quot;connect to the AP fail&quot;);
+    } else if (event_base == IP_EVENT &amp;&amp; event_id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
+        ESP_LOGI(TAG, &quot;got ip:&quot; IPSTR, IP2STR(&amp;event-&gt;ip_info.ip));
+        s_retry_num = 0;
+        xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+    }
+}
+
+void wifi_init_sta(void)
+{
+    s_wifi_event_group = xEventGroupCreate();
+
+    ESP_ERROR_CHECK(esp_netif_init());
+
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&amp;cfg));
+
+    esp_event_handler_instance_t instance_any_id;
+    esp_event_handler_instance_t instance_got_ip;
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
+                                                        ESP_EVENT_ANY_ID,
+                                                        &amp;event_handler,
+                                                        NULL,
+                                                        &amp;instance_any_id));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT,
+                                                        IP_EVENT_STA_GOT_IP,
+                                                        &amp;event_handler,
+                                                        NULL,
+                                                        &amp;instance_got_ip));
+
+    wifi_config_t wifi_config = {
+        .sta = {
+            .ssid = EXAMPLE_ESP_WIFI_SSID,
+            .password = EXAMPLE_ESP_WIFI_PASS,
+            /* Authmode threshold resets to WPA2 as default if password matches WPA2 standards (password len =&gt; 8).
+             * If you want to connect the device to deprecated WEP/WPA networks, Please set the threshold value
+             * to WIFI_AUTH_WEP/WIFI_AUTH_WPA_PSK and set the password with length and format matching to
+             * WIFI_AUTH_WEP/WIFI_AUTH_WPA_PSK standards.
+             */
+            .threshold.authmode = ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD,
+            .sae_pwe_h2e = ESP_WIFI_SAE_MODE,
+            .sae_h2e_identifier = EXAMPLE_H2E_IDENTIFIER,
+        },
+    };
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA) );
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &amp;wifi_config) );
+    ESP_ERROR_CHECK(esp_wifi_start() );
+
+    ESP_LOGI(TAG, &quot;wifi_init_sta finished.&quot;);
+
+    /* Waiting until either the connection is established (WIFI_CONNECTED_BIT) or connection failed for the maximum
+     * number of re-tries (WIFI_FAIL_BIT). The bits are set by event_handler() (see above) */
+    EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group,
+            WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
+            pdFALSE,
+            pdFALSE,
+            portMAX_DELAY);
+
+    /* xEventGroupWaitBits() returns the bits before the call returned, hence we can test which event actually
+     * happened. */
+    if (bits &amp; WIFI_CONNECTED_BIT) {
+        ESP_LOGI(TAG, &quot;connected to ap SSID:%s password:%s&quot;,
+                 EXAMPLE_ESP_WIFI_SSID, EXAMPLE_ESP_WIFI_PASS);
+    } else if (bits &amp; WIFI_FAIL_BIT) {
+        ESP_LOGI(TAG, &quot;Failed to connect to SSID:%s, password:%s&quot;,
+                 EXAMPLE_ESP_WIFI_SSID, EXAMPLE_ESP_WIFI_PASS);
+    } else {
+        ESP_LOGE(TAG, &quot;UNEXPECTED EVENT&quot;);
+    }
+}
+
+void app_main(void)
+{
+    //Initialize NVS
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+      ESP_ERROR_CHECK(nvs_flash_erase());
+      ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    if (CONFIG_LOG_MAXIMUM_LEVEL &gt; CONFIG_LOG_DEFAULT_LEVEL) {
+        /* If you only want to open more logs in the wifi module, you need to make the max level greater than the default level,
+         * and call esp_log_level_set() before esp_wifi_init() to improve the log level of the wifi module. */
+        esp_log_level_set(&quot;wifi&quot;, CONFIG_LOG_MAXIMUM_LEVEL);
+    }
+
+    ESP_LOGI(TAG, &quot;ESP_WIFI_MODE_STA&quot;);
+    wifi_init_sta();
+}
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>search_pattern</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;pattern&quot;: &quot;gc2145|camera_pins.h|esp32-camera&quot;,
+  &quot;scope&quot;: &quot;workspace&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_project</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;example_show&quot;,
+  &quot;project_name&quot;: &quot;&quot;,
+  &quot;template&quot;: &quot;protocols/http_server/simple&quot;,
+  &quot;target&quot;: &quot;&quot;,
+  &quot;if_exists&quot;: &quot;&quot;,
+  &quot;project_path&quot;: &quot;&quot;,
+  &quot;filter&quot;: &quot;&quot;,
+  &quot;reference_examples&quot;: &quot;&quot;,
+  &quot;capability&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_component</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;api&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;component&quot;: &quot;espressif/esp32-camera&quot;,
+  &quot;version&quot;: &quot;&quot;,
+  &quot;query&quot;: &quot;&quot;,
+  &quot;header&quot;: &quot;img_converters.h&quot;,
+  &quot;symbol&quot;: &quot;&quot;,
+  &quot;idf_version&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>Path matches (file/folder names):
+  No files or folders matched by name.
+
+Text matches inside files:
+Regex search results for pattern &#39;gc2145|camera_pins.h|esp32-camera&#39;:
+
+Found 3 matches across 2 files
+
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\dependencies.lock: (2 matches)
+    line 2: espressif/esp32-camera:
+    line 31: - espressif/esp32-camera
+
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\main\idf_component.yml: (1 matches)
+    line 17: espressif/esp32-camera: &#39;*&#39;
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Found 1 source(s) for &#39;img_converters.h&#39; — use these exact signatures.
+
+// ===== managed_components/espressif__esp32-camera/conversions/include/img_converters.h =====
+// Copyright 2015-2025 Espressif Systems (Shanghai) PTE LTD
+//
+// Licensed under the Apache License, Version 2.0 (the &quot;License&quot;);
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an &quot;AS IS&quot; BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+#ifndef _IMG_CONVERTERS_H_
+#define _IMG_CONVERTERS_H_
+
+#ifdef __cplusplus
+extern &quot;C&quot; {
+#endif
+
+#include &lt;stddef.h&gt;
+#include &lt;stdint.h&gt;
+#include &lt;stdbool.h&gt;
+#include &quot;esp_camera.h&quot;
+#include &quot;jpeg_decoder.h&quot;
+
+typedef size_t (* jpg_out_cb)(void * arg, size_t index, const void* data, size_t len);
+
+/**
+ * @brief Convert image buffer to JPEG
+ *
+ * @param src       Source buffer in RGB565, RGB888, YUYV or GRAYSCALE format
+ * @param src_len   Length in bytes of the source buffer
+ * @param width     Width in pixels of the source image
+ * @param height    Height in pixels of the source image
+ * @param format    Format of the source image
+ * @param quality   JPEG quality of the resulting image
+ * @param cp        Callback to be called to write the bytes of the output JPEG
+ * @param arg       Pointer to be passed to the callback
+ *
+ * @return true on success
+ */
+bool fmt2jpg_cb(uint8_t *src, size_t src_len, uint16_t width, uint16_t height, pixformat_t format, uint8_t quality, jpg_out_cb cb, void * arg);
+
+/**
+ * @brief Convert camera frame buffer to JPEG
+ *
+ * @param fb        Source camera frame buffer
+ * @param quality   JPEG quality of the resulting image
+ * @param cp        Callback to be called to write the bytes of the output JPEG
+ * @param arg       Pointer to be passed to the callback
+ *
+ * @return true on success
+ */
+bool frame2jpg_cb(camera_fb_t * fb, uint8_t quality, jpg_out_cb cb, void * arg);
+
+/**
+ * @brief Convert image buffer to JPEG buffer
+ *
+ * @param src       Source buffer in RGB565, RGB888, YUYV or GRAYSCALE format
+ * @param src_len   Length in bytes of the source buffer
+ * @param width     Width in pixels of the source image
+ * @param height    Height in pixels of the source image
+ * @param format    Format of the source image
+ * @param quality   JPEG quality of the resulting image
+ * @param out       Pointer to be populated with the address of the resulting buffer.
+ *                  You MUST free the pointer once you are done with it.
+ * @param out_len   Pointer to be populated with the length of the output buffer
+ *
+ * @return true on success
+ */
+bool fmt2jpg(uint8_t *src, size_t src_len, uint16_t width, uint16_t height, pixformat_t format, uint8_t quality, uint8_t ** out, size_t * out_len);
+
+/**
+ * @brief Convert camera frame buffer to JPEG buffer
+ *
+ * @param fb        Source camera frame buffer
+ * @param quality   JPEG quality of the resulting image
+ * @param out       Pointer to be populated with the address of the resulting buffer
+ * @param out_len   Pointer to be populated with the length of the output buffer
+ *
+ * @return true on success
+ */
+bool frame2jpg(camera_fb_t * fb, uint8_t quality, uint8_t ** out, size_t * out_len);
+
+/**
+ * @brief Convert image buffer to BMP buffer
+ *
+ * @param src       Source buffer in JPEG, RGB565, RGB888, YUYV or GRAYSCALE format
+ * @param src_len   Length in bytes of the source buffer
+ * @param width     Width in pixels of the source image
+ * @param height    Height in pixels of the source image
+ * @param format    Format of the source image
+ * @param out       Pointer to be populated with the address of the resulting buffer
+ * @param out_len   Pointer to be populated with the length of the output buffer
+ *
+ * @return true on success
+ */
+bool fmt2bmp(uint8_t *src, size_t src_len, uint16_t width, uint16_t height, pixformat_t format, uint8_t ** out, size_t * out_len);
+
+/**
+ * @brief Convert camera frame buffer to BMP buffer
+ *
+ * @param fb        Source camera frame buffer
+ * @param out       Pointer to be populated with the address of the resulting buffer
+ * @param out_len   Pointer to be populated with the length of the output buffer
+ *
+ * @return true on success
+ */
+bool frame2bmp(camera_fb_t * fb, uint8_t ** out, size_t * out_len);
+
+/**
+ * @brief Convert image buffer to RGB888 buffer (used for face detection)
+ *
+ * @param src       Source buffer in JPEG, RGB565, RGB888, YUYV or GRAYSCALE format
+ * @param src_len   Length in bytes of the source buffer
+ * @param format    Format of the source image
+ * @param rgb_buf   Pointer to the output buffer (width * height * 3)
+ *
+ * @note Writes to rgb_buf are not bounded. For JPEG input the output size comes
+ *       from the image header, so prefer fmt2rgb888_bounded().
+ *
+ * @return true on success
+ */
+bool fmt2rgb888(const uint8_t *src_buf, size_t src_len, pixformat_t format, uint8_t * rgb_buf);
+
+/**
+ * @brief Convert image buffer to RGB888 buffer, bounded by the output buffer size
+ *
+ * @param src_buf       Source buffer in JPEG, RGB565, RGB888, YUYV or GRAYSCALE format
+ * @param src_len       Length in bytes of the source buffer
+ * @param format        Format of the source image
+ * @param rgb_buf       Pointer to the output buffer
+ * @param rgb_buf_size  Size in bytes of rgb_buf. For JPEG input it must hold
+ *                      width * height * 3 bytes of the image declared in its header
+ *                      (see esp_jpeg_get_image_info()).
+ *
+ * @return true on success. false if the output would not fit in rgb_buf_size
+ *         bytes (checked before anything is written) or if conversion fails.
+ */
+bool fmt2rgb888_bounded(const uint8_t *src_buf, size_t src_len, pixformat_t format, uint8_t * rgb_buf, size_t rgb_buf_size);
+
+// Macros for backwards compatibility
+#define JPG_SCALE_NONE JPEG_IMAGE_SCALE_0
+#define JPG_SCALE_2X   JPEG_IMAGE_SCALE_1_2
+#define JPG_SCALE_4X   JPEG_IMAGE_SCALE_1_4
+#define JPG_SCALE_8X   JPEG_IMAGE_SCALE_1_8
+#define JPG_SCALE_MAX  JPEG_IMAGE_SCALE_1_8
+
+/**
+ * @brief Decode JPEG to RGB565
+ *
+ * @param src       Source JPEG buffer
+ * @param src_len   Length in bytes of the source buffer
+ * @param out       Pointer to the output buffer
+ * @param scale     Output scale
+ *
+ * @note Writes to out are not bounded; the output size comes from the image
+ *       header. Prefer jpg2rgb565_bounded().
+ *
+ * @return true on success
+ */
+bool jpg2rgb565(const uint8_t *src, size_t src_len, uint8_t * out, esp_jpeg_image_scale_t scale);
+
+/**
+ * @brief Decode JPEG to RGB565, bounded by the output buffer size
+ *
+ * @param src       Source JPEG buffer
+ * @param src_len   Length in bytes of the source buffer
+ * @param out       Pointer to the output buffer
+ * @param out_size  Size in bytes of out. It must hold (width / N) * (height / N) * 2
+ *                  bytes of the image declared in its header, where N is the scale
+ *                  divisor (see esp_jpeg_get_image_info()).
+ * @param scale     Output scale
+ *
+ * @return true on success. false if the output would not fit in out_size bytes
+ *         (checked before anything is written) or if decoding fails.
+ */
+bool jpg2rgb565_bounded(const uint8_t *src, size_t src_len, uint8_t * out, size_t out_size, esp_jpeg_image_scale_t scale);
+
+/**
+ * @brief Chroma subsampling modes for JPEG encoding.
+ *
+ * CHROMA_444: full chroma resolution (4:4:4)
+ * CHROMA_422: horizontal chroma subsampling (4:2:2)
+ * CHROMA_420: horizontal and vertical subsampling (4:2:0)
+ */
+typedef enum {
+    CHROMA_444 = 1,
+    CHROMA_422 = 2,
+    CHROMA_420 = 3
+} chroma_t;
+
+/**
+ * @brief Set default chroma subsampling mode for JPEG encoding.
+ *
+ * @param chroma Chroma subsampling mode (CHROMA_444, CHROMA_422, CHROMA_420)
+ */
+void jpgSetChroma(chroma_t chroma);
+
+/**
+ * @brief Configure RGB565 input byte order for JPEG encoding.
+ *
+ * Controls how RGB565 source pixel data is interpreted before JPEG conversion.
+ * By default, the encoder assumes big-endian byte order (MSB first), which
+ * matches most ESP32 camera and frame buffer outputs.
+ *
+ * @param enable    True to use big-endian RGB565 (default), false for little-endian.
+ */
+void jpgSetRgb565BE(bool enable);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* _IMG_CONVERTERS_H_ */
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Read example &#39;protocols/http_server/simple&#39; for MECHANICS. DEPENDENCIES (install before building): esp32_component add protocol_examples_common; esp32_component add esp_stubs. Take design choices (transport, pins, credentials) from the user — ASK if unspecified; do not inherit the example&#39;s defaults.
+Reference example: protocols/http_server/simple (READ-ONLY — adapt the MECHANICS into firmware/; do NOT copy its app structure or its defaults)
+
+DEPENDENCIES (install before building): esp32_component add protocol_examples_common; esp32_component add esp_stubs.
+
+⚠ DECISIONS THIS EXAMPLE BAKES IN — confirm with the user, do NOT adopt silently:
+  - main/Kconfig.projbuild: config EXAMPLE_BASIC_AUTH
+  - main/Kconfig.projbuild: config EXAMPLE_BASIC_AUTH_PASSWORD
+  - main/Kconfig.projbuild: config EXAMPLE_BASIC_AUTH_USERNAME
+  - main/Kconfig.projbuild: config EXAMPLE_ENABLE_SSE_HANDLER
+
+MECHANICS (use for API / struct fields / dependencies / CMake only):
+
+// ===== CMakeLists.txt =====
+# The following lines of boilerplate have to be in your project&#39;s CMakeLists
+# in this exact order for cmake to work correctly
+cmake_minimum_required(VERSION 3.16)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# &quot;Trim&quot; the build. Include the minimal set of components, main, and anything it depends on.
+idf_build_set_property(MINIMAL_BUILD ON)
+project(simple)
+
+
+// ===== sdkconfig.defaults =====
+
+
+// ===== main/CMakeLists.txt =====
+set(requires esp-tls nvs_flash esp_netif esp_http_server)
+idf_build_get_property(target IDF_TARGET)
+
+if(${target} STREQUAL &quot;linux&quot;)
+    list(APPEND requires esp_stubs protocol_examples_common)
+else()
+    list(APPEND requires esp_wifi esp_eth)
+endif()
+
+idf_component_register(SRCS &quot;main.c&quot;
+                    INCLUDE_DIRS &quot;.&quot;
+                    PRIV_REQUIRES ${requires})
+
+
+// ===== main/Kconfig.projbuild =====
+menu &quot;Example Configuration&quot;
+
+    config EXAMPLE_BASIC_AUTH
+        bool &quot;Basic Authentication&quot;
+        default n
+        help
+            Basic Authentication is a method for an HTTP user agent (e.g. a web browser)
+            to provide a user name and password when making a request. It is the simplest
+            technique for enforcing access controls to web resources. because it doesn&#39;t
+            require cookies, session identifiers, or login pages; rather, it uses standard
+            fields in the HTTP header.
+            Note that, Basic Authentication is not encrypted channel and also easy to retrieve
+            credentials as they are sent in plain text format.
+
+    config EXAMPLE_BASIC_AUTH_USERNAME
+        string &quot;Basic Authenticate User Name&quot;
+        depends on EXAMPLE_BASIC_AUTH
+        default &quot;ESP32&quot;
+        help
+            The client&#39;s user name which used for basic authenticate.
+
+    config EXAMPLE_BASIC_AUTH_PASSWORD
+        string &quot;Basic Authenticate Password&quot;
+        depends on EXAMPLE_BASIC_AUTH
+        default &quot;ESP32Webserver&quot;
+        help
+            The client&#39;s password which used for basic authenticate.
+
+    config EXAMPLE_ENABLE_SSE_HANDLER
+        bool &quot;Enable Server-Sent Events (SSE) handler&quot;
+        default n
+        help
+            Enable this option to use Server-Sent Events (SSE) functionality.
+            This will allow the server to push real-time updates to the client over an HTTP connection.
+
+endmenu
+
+
+// ===== main/idf_component.yml =====
+dependencies:
+  protocol_examples_common:
+    path: ${IDF_PATH}/examples/common_components/protocol_examples_common
+  esp_stubs:
+    path: ${IDF_PATH}/examples/protocols/linux_stubs/esp_stubs
+    rules:
+    - if: &quot;target in [linux]&quot;
+
+
+// ===== main/main.c =====
+/* Simple HTTP Server Example
+
+   This example code is in the Public Domain (or CC0 licensed, at your option.)
+
+   Unless required by applicable law or agreed to in writing, this
+   software is distributed on an &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR
+   CONDITIONS OF ANY KIND, either express or implied.
+*/
+
+#include &lt;string.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;unistd.h&gt;
+#include &lt;esp_log.h&gt;
+#include &lt;nvs_flash.h&gt;
+#include &lt;sys/param.h&gt;
+#include &quot;esp_netif.h&quot;
+#include &quot;protocol_examples_common.h&quot;
+#include &quot;protocol_examples_utils.h&quot;
+#include &quot;esp_tls_crypto.h&quot;
+#include &lt;esp_http_server.h&gt;
+#include &quot;esp_event.h&quot;
+#include &quot;esp_netif.h&quot;
+#include &quot;esp_tls.h&quot;
+#include &quot;esp_check.h&quot;
+#include &lt;time.h&gt;
+#include &lt;sys/time.h&gt;
+#if !CONFIG_IDF_TARGET_LINUX
+#include &lt;esp_wifi.h&gt;
+#include &lt;esp_system.h&gt;
+#include &quot;nvs_flash.h&quot;
+#include &quot;esp_eth.h&quot;
+#endif  // !CONFIG_IDF_TARGET_LINUX
+
+#define EXAMPLE_HTTP_QUERY_KEY_MAX_LEN  (64)
+
+/* A simple example that demonstrates how to create GET and POST
+ * handlers for the web server.
+ */
+
+static const char *TAG = &quot;example&quot;;
+
+#if CONFIG_EXAMPLE_BASIC_AUTH
+
+typedef struct {
+    char    *username;
+    char    *password;
+} basic_auth_info_t;
+
+#define HTTPD_401      &quot;401 UNAUTHORIZED&quot;           /*!&lt; HTTP Response 401 */
+
+static char *http_auth_basic(const char *username, const char *password)
+{
+    size_t out;
+    char *user_info = NULL;
+    char *digest = NULL;
+    size_t n = 0;
+    int rc = asprintf(&amp;user_info, &quot;%s:%s&quot;, username, password);
+    if (rc &lt; 0) {
+        ESP_LOGE(TAG, &quot;asprintf() returned: %d&quot;, rc);
+        return NULL;
+    }
+
+    if (!user_info) {
+        ESP_LOGE(TAG, &quot;No enough memory for user information&quot;);
+        return NULL;
+    }
+    esp_crypto_base64_encode(NULL, 0, &amp;n, (const unsigned char *)user_info, strlen(user_info));
+
+    /* 6: The length of the &quot;Basic &quot; string
+     * n: Number of bytes for a base64 encode format
+     * 1: Number of bytes for a reserved which be used to fill zero
+    */
+    digest = calloc(1, 6 + n + 1);
+    if (digest) {
+        strcpy(digest, &quot;Basic &quot;);
+        esp_crypto_base64_encode((unsigned char *)digest + 6, n, &amp;out, (const unsigned char *)user_info, strlen(user_info));
+    }
+    free(user_info);
+    return digest;
+}
+
+/* An HTTP GET handler */
+static esp_err_t basic_auth_get_handler(httpd_req_t *req)
+{
+    char *buf = NULL;
+    size_t buf_len = 0;
+    basic_auth_info_t *basic_auth_info = req-&gt;user_ctx;
+
+    buf_len = httpd_req_get_hdr_value_len(req, &quot;Authorization&quot;) + 1;
+    if (buf_len &gt; 1) {
+        buf = calloc(1, buf_len);
+        if (!buf) {
+            ESP_LOGE(TAG, &quot;No enough memory for basic authorization&quot;);
+            return ESP_ERR_NO_MEM;
+        }
+
+        if (httpd_req_get_hdr_value_str(req, &quot;Authorization&quot;, buf, buf_len) == ESP_OK) {
+            ESP_LOGI(TAG, &quot;Found header =&gt; Authorization: %s&quot;, buf);
+        } else {
+            ESP_LOGE(TAG, &quot;No auth value received&quot;);
+        }
+
+        char *auth_credentials = http_auth_basic(basic_auth_info-&gt;username, basic_auth_info-&gt;password);
+        if (!auth_credentials) {
+            ESP_LOGE(TAG, &quot;No enough memory for basic authorization credentials&quot;);
+            free(buf);
+            return ESP_ERR_NO_MEM;
+        }
+
+        if (strncmp(auth_credentials, buf, buf_len)) {
+            ESP_LOGE(TAG, &quot;Not authenticated&quot;);
+            httpd_resp_set_status(req, HTTPD_401);
+            httpd_resp_set_type(req, &quot;application/json&quot;);
+            httpd_resp_set_hdr(req, &quot;Connection&quot;, &quot;keep-alive&quot;);
+            httpd_resp_set_hdr(req, &quot;WWW-Authenticate&quot;, &quot;Basic realm=\&quot;Hello\&quot;&quot;);
+            httpd_resp_send(req, NULL, 0);
+        } else {
+            ESP_LOGI(TAG, &quot;Authenticated!&quot;);
+            char *basic_auth_resp = NULL;
+            httpd_resp_set_status(req, HTTPD_200);
+            httpd_resp_set_type(req, &quot;application/json&quot;);
+            httpd_resp_set_hdr(req, &quot;Connection&quot;, &quot;keep-alive&quot;);
+            int rc = asprintf(&amp;basic_auth_resp, &quot;{\&quot;authenticated\&quot;: true,\&quot;user\&quot;: \&quot;%s\&quot;}&quot;, basic_auth_info-&gt;username);
+            if (rc &lt; 0) {
+                ESP_LOGE(TAG, &quot;asprintf() returned: %d&quot;, rc);
+                free(auth_credentials);
+                return ESP_FAIL;
+            }
+            if (!basic_auth_resp) {
+                ESP_LOGE(TAG, &quot;No enough memory for basic authorization response&quot;);
+                free(auth_credentials);
+                free(buf);
+                return ESP_ERR_NO_MEM;
+            }
+            httpd_resp_send(req, basic_auth_resp, strlen(basic_auth_resp));
+            free(basic_auth_resp);
+        }
+        free(auth_credentials);
+        free(buf);
+    } else {
+        ESP_LOGE(TAG, &quot;No auth header received&quot;);
+        httpd_resp_set_status(req, HTTPD_401);
+        httpd_resp_set_type(req, &quot;application/json&quot;);
+        httpd_resp_set_hdr(req, &quot;Connection&quot;, &quot;keep-alive&quot;);
+        httpd_resp_set_hdr(req, &quot;WWW-Authenticate&quot;, &quot;Basic realm=\&quot;Hello\&quot;&quot;);
+        httpd_resp_send(req, NULL, 0);
+    }
+
+    return ESP_OK;
+}
+
+static httpd_uri_t basic_auth = {
+    .uri       = &quot;/basic_auth&quot;,
+    .method    = HTTP_GET,
+    .handler   = basic_auth_get_handler,
+};
+
+static void httpd_register_basic_auth(httpd_handle_t server)
+{
+    basic_auth_info_t *basic_auth_info = calloc(1, sizeof(basic_auth_info_t));
+    if (basic_auth_info) {
+        basic_auth_info-&gt;username = CONFIG_EXAMPLE_BASIC_AUTH_USERNAME;
+        basic_auth_info-&gt;password = CONFIG_EXAMPLE_BASIC_AUTH_PASSWORD;
+
+        basic_auth.user_ctx = basic_auth_info;
+        httpd_register_uri_handler(server, &amp;basic_auth);
+    }
+}
+#endif
+
+/* An HTTP GET handler */
+static esp_err_t hello_get_handler(httpd_req_t *req)
+{
+    char*  buf;
+    size_t buf_len;
+
+    /* Get header value string length and allocate memory for length + 1,
+     * extra byte for null termination */
+    buf_len = httpd_req_get_hdr_value_len(req, &quot;Host&quot;) + 1;
+    if (buf_len &gt; 1) {
+        buf = malloc(buf_len);
+        ESP_RETURN_ON_FALSE(buf, ESP_ERR_NO_MEM, TAG, &quot;buffer alloc failed&quot;);
+        /* Copy null terminated value string into buffer */
+        if (httpd_req_get_hdr_value_str(req, &quot;Host&quot;, buf, buf_len) == ESP_OK) {
+            ESP_LOGI(TAG, &quot;Found header =&gt; Host: %s&quot;, buf);
+        }
+        free(buf);
+    }
+
+    buf_len = httpd_req_get_hdr_value_len(req, &quot;Test-Header-2&quot;) + 1;
+    if (buf_len &gt; 1) {
+        buf = malloc(buf_len);
+        ESP_RETURN_ON_FALSE(buf, ESP_ERR_NO_MEM, TAG, &quot;buffer alloc failed&quot;);
+        if (httpd_req_get_hdr_value_str(req, &quot;Test-Header-2&quot;, buf, buf_len) == ESP_OK) {
+            ESP_LOGI(TAG, &quot;Found header =&gt; Test-Header-2: %s&quot;, buf);
+        }
+        free(buf);
+    }
+
+    buf_len = httpd_req_get_hdr_value_len(req, &quot;Test-Header-1&quot;) + 1;
+    if (buf_len &gt; 1) {
+        buf = malloc(buf_len);
+        ESP_RETURN_ON_FALSE(buf, ESP_ERR_NO_MEM, TAG, &quot;buffer alloc failed&quot;);
+        if (httpd_req_get_hdr_value_str(req, &quot;Test-Header-1&quot;, buf, buf_len) == ESP_OK) {
+            ESP_LOGI(TAG, &quot;Found header =&gt; Test-Header-1: %s&quot;, buf);
+        }
+        free(buf);
+    }
+
+    /* Read URL query string length and allocate memory for length + 1,
+     * extra byte for null termination */
+    buf_len = httpd_req_get_url_query_len(req) + 1;
+    if (buf_len &gt; 1) {
+        buf = malloc(buf_len);
+        ESP_RETURN_ON_FALSE(buf, ESP_ERR_NO_MEM, TAG, &quot;buffer alloc failed&quot;);
+        if (httpd_req_get_url_query_str(req, buf, buf_len) == ESP_OK) {
+            ESP_LOGI(TAG, &quot;Found URL query =&gt; %s&quot;, buf);
+            char param[EXAMPLE_HTTP_QUERY_KEY_MAX_LEN], dec_param[EXAMPLE_HTTP_QUERY_KEY_MAX_LEN] = {0};
+            /* Get value of expected key from query string */
+            if (httpd_query_key_value(buf, &quot;query1&quot;, param, sizeof(param)) == ESP_OK) {
+                ESP_LOGI(TAG, &quot;Found URL query parameter =&gt; query1=%s&quot;, param);
+                example_uri_decode(dec_param, param, strnlen(param, EXAMPLE_HTTP_QUERY_KEY_MAX_LEN));
+                ESP_LOGI(TAG, &quot;Decoded query parameter =&gt; %s&quot;, dec_param);
+            }
+            if (httpd_query_key_value(buf, &quot;query3&quot;, param, sizeof(param)) == ESP_OK) {
+                ESP_LOGI(TAG, &quot;Found URL query parameter =&gt; query3=%s&quot;, param);
+                example_uri_decode(dec_param, param, strnlen(param, EXAMPLE_HTTP_QUERY_KEY_MAX_LEN));
+                ESP_LOGI(TAG, &quot;Decoded query parameter =&gt; %s&quot;, dec_param);
+            }
+            if (httpd_query_key_value(buf, &quot;query2&quot;, param, sizeof(param)) == ESP_OK) {
+                ESP_LOGI(TAG, &quot;Found URL query parameter =&gt; query2=%s&quot;, param);
+                example_uri_decode(dec_param, param, strnlen(param, EXAMPLE_HTTP_QUERY_KEY_MAX_LEN));
+                ESP_LOGI(TAG, &quot;Decoded query parameter =&gt; %s&quot;, dec_param);
+            }
+        }
+        free(buf);
+    }
+
+    /* Set some custom headers */
+    httpd_resp_set_hdr(req, &quot;Custom-Header-1&quot;, &quot;Custom-Value-1&quot;);
+    httpd_resp_set_hdr(req, &quot;Custom-Header-2&quot;, &quot;Custom-Value-2&quot;);
+
+    /* Send response with custom headers and body set as the
+     * string passed in user context*/
+    const char* resp_str = (const char*) req-&gt;user_ctx;
+    httpd_resp_send(req, resp_str, HTTPD_RESP_USE_STRLEN);
+
+    /* After sending the HTTP response the old HTTP request
+     * headers are lost. Check if HTTP request headers can be read now. */
+    if (httpd_req_get_hdr_value_len(req, &quot;Host&quot;) == 0) {
+        ESP_LOGI(TAG, &quot;Request headers lost&quot;);
+    }
+    return ESP_OK;
+}
+
+static const httpd_uri_t hello = {
+    .uri       = &quot;/hello&quot;,
+    .method    = HTTP_GET,
+    .handler   = hello_get_handler,
+    /* Let&#39;s pass response string in user
+     * context to demonstrate it&#39;s usage */
+    .user_ctx  = &quot;Hello World!&quot;
+};
+
+/* An HTTP POST handler */
+static esp_err_t echo_post_handler(httpd_req_t *req)
+{
+    char buf[100];
+    int ret, remaining = req-&gt;content_len;
+
+    while (remaining &gt; 0) {
+        /* Read the data for the request */
+        if ((ret = httpd_req_recv(req, buf,
+                        MIN(remaining, sizeof(buf)))) &lt;= 0) {
+            if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+                /* Retry receiving if timeout occurred */
+                continue;
+            }
+            return ESP_FAIL;
+        }
+
+        /* Send back the same data */
+        httpd_resp_send_chunk(req, buf, ret);
+        remaining -= ret;
+
+        /* Log data received */
+        ESP_LOGI(TAG, &quot;=========== RECEIVED DATA ==========&quot;);
+        ESP_LOGI(TAG, &quot;%.*s&quot;, ret, buf);
+        ESP_LOGI(TAG, &quot;====================================&quot;);
+    }
+
+    // End response
+    httpd_resp_send_chunk(req, NULL, 0);
+    return ESP_OK;
+}
+
+static const httpd_uri_t echo = {
+    .uri       = &quot;/echo&quot;,
+    .method    = HTTP_POST,
+    .handler   = echo_post_handler,
+    .user_ctx  = NULL
+};
+
+/* An HTTP_ANY handler */
+static esp_err_t any_handler(httpd_req_t *req)
+{
+    /* Send response with body set as the
+     * string passed in user context*/
+    const char* resp_str = (const char*) req-&gt;user_ctx;
+    httpd_resp_send(req, resp_str, HTTPD_RESP_USE_STRLEN);
+
+    // End response
+    httpd_resp_send_chunk(req, NULL, 0);
+    return ESP_OK;
+}
+
+static const httpd_uri_t any = {
+    .uri       = &quot;/any&quot;,
+    .method    = HTTP_ANY,
+    .handler   = any_handler,
+    /* Let&#39;s pass response string in user
+     * context to demonstrate it&#39;s usage */
+    .user_ctx  = &quot;Hello World!&quot;
+};
+
+/* This handler allows the custom error handling functionality to be
+ * tested from client side. For that, when a PUT request 0 is sent to
+ * URI /ctrl, the /hello and /echo URIs are unregistered and following
+ * custom error handler http_404_error_handler() is registered.
+ * Afterwards, when /hello or /echo is requested, this custom error
+ * handler is invoked which, after sending an error message to client,
+ * either cl
+... [truncated]
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_component</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;api&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;component&quot;: &quot;espressif/esp32-camera&quot;,
+  &quot;version&quot;: &quot;&quot;,
+  &quot;query&quot;: &quot;&quot;,
+  &quot;header&quot;: &quot;&quot;,
+  &quot;symbol&quot;: &quot;gc2145_init&quot;,
+  &quot;idf_version&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Found 1 source(s) for &#39;gc2145_init&#39; — use these exact signatures.
+
+// ===== managed_components/espressif__esp32-camera/sensors/private_include/gc2145.h =====
+    1  
+    2  #ifndef __GC2145_H__
+    3  #define __GC2145_H__
+    4  
+    5  #include &quot;sensor.h&quot;
+    6  
+    7  /**
+    8   * @brief Detect sensor pid
+    9   *
+   10   * @param slv_addr SCCB address
+   11   * @param id Detection result
+   12   * @return
+   13   *     0:       Can&#39;t detect this sensor
+   14   *     Nonzero: This sensor has been detected
+   15   */
+   16  int esp32_camera_gc2145_detect(int slv_addr, sensor_id_t *id);
+   17  
+   18  /**
+   19   * @brief initialize sensor function pointers
+   20   *
+   21   * @param sensor pointer of sensor
+   22   * @return
+   23   *      Always 0
+   24   */
+   25  int esp32_camera_gc2145_init(sensor_t *sensor);
+   26  
+   27  #endif // __GC2145_H__
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>cat</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;paths&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\managed_components\\espressif__esp32-camera\\Kconfig,D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\managed_components\\espressif__esp32-camera\\sensors\\gc2145.c,D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\managed_components\\espressif__esp32-camera\\conversions\\to_bmp.c&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>Paths found:
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\managed_components\espressif__esp32-camera\Kconfig
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\managed_components\espressif__esp32-camera\conversions\to_bmp.c
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\managed_components\espressif__esp32-camera\sensors\gc2145.c
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\configs\\app_config.h&quot;,
+  &quot;content&quot;: &quot;/* Application configuration for the AI-Thinker ESP32-CAM direct connector. */\n#ifndef APP_CONFIG_H\n#define APP_CONFIG_H\n\n#define APP_WIFI_SSID \&quot;YOUR_WIFI_SSID\&quot;\n#define APP_WIFI_PASSWORD \&quot;YOUR_WIFI_PASSWORD\&quot;\n#define APP_CAMERA_PWDN_GPIO 32\n#define APP_CAMERA_RESET_GPIO (-1)\n#define APP_CAMERA_XCLK_GPIO 0\n#define APP_CAMERA_SDA_GPIO 26\n#define APP_CAMERA_SCL_GPIO 27\n#define APP_CAMERA_D0_GPIO 5\n#define APP_CAMERA_D1_GPIO 18\n#define APP_CAMERA_D2_GPIO 19\n#define APP_CAMERA_D3_GPIO 21\n#define APP_CAMERA_D4_GPIO 36\n#define APP_CAMERA_D5_GPIO 39\n#define APP_CAMERA_D6_GPIO 34\n#define APP_CAMERA_D7_GPIO 35\n#define APP_CAMERA_VSYNC_GPIO 25\n#define APP_CAMERA_HREF_GPIO 23\n#define APP_CAMERA_PCLK_GPIO 22\n#define APP_CAMERA_XCLK_HZ 20000000\n#define APP_FRAME_WIDTH 320U\n#define APP_FRAME_HEIGHT 240U\n#define APP_HTTP_TIMEOUT_S 5\n#define APP_CAPTURE_DEADLINE_US 10000000LL\n#define APP_WIFI_RETRY_MIN_MS 1000U\n#define APP_WIFI_RETRY_MAX_MS 30000U\n#define APP_HTTP_STACK_BYTES 6144U\n\n#endif /* APP_CONFIG_H */\n&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (2 chunks)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\configs\app_config.h (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* Application configuration for the AI-Thinker ESP32-CAM direct connector. */</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\configs\app_config.h (L4–6)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;/* Application-level compile-time constants: GPIO pins, buffer sizes, periods, etc.</div><div class="diff-remove">-&nbsp;   Add #define macros here; every source file that uses them includes &quot;app_config.h&quot;. */</div><div class="diff-add">+&nbsp;#define APP_WIFI_SSID &quot;YOUR_WIFI_SSID&quot;</div><div class="diff-add">+&nbsp;#define APP_WIFI_PASSWORD &quot;YOUR_WIFI_PASSWORD&quot;</div><div class="diff-add">+&nbsp;#define APP_CAMERA_PWDN_GPIO 32</div><div class="diff-add">+&nbsp;#define APP_CAMERA_RESET_GPIO (-1)</div><div class="diff-add">+&nbsp;#define APP_CAMERA_XCLK_GPIO 0</div><div class="diff-add">+&nbsp;#define APP_CAMERA_SDA_GPIO 26</div><div class="diff-add">+&nbsp;#define APP_CAMERA_SCL_GPIO 27</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D0_GPIO 5</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D1_GPIO 18</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D2_GPIO 19</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D3_GPIO 21</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D4_GPIO 36</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D5_GPIO 39</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D6_GPIO 34</div><div class="diff-add">+&nbsp;#define APP_CAMERA_D7_GPIO 35</div><div class="diff-add">+&nbsp;#define APP_CAMERA_VSYNC_GPIO 25</div><div class="diff-add">+&nbsp;#define APP_CAMERA_HREF_GPIO 23</div><div class="diff-add">+&nbsp;#define APP_CAMERA_PCLK_GPIO 22</div><div class="diff-add">+&nbsp;#define APP_CAMERA_XCLK_HZ 20000000</div><div class="diff-add">+&nbsp;#define APP_FRAME_WIDTH 320U</div><div class="diff-add">+&nbsp;#define APP_FRAME_HEIGHT 240U</div><div class="diff-add">+&nbsp;#define APP_HTTP_TIMEOUT_S 5</div><div class="diff-add">+&nbsp;#define APP_CAPTURE_DEADLINE_US 10000000LL</div><div class="diff-add">+&nbsp;#define APP_WIFI_RETRY_MIN_MS 1000U</div><div class="diff-add">+&nbsp;#define APP_WIFI_RETRY_MAX_MS 30000U</div><div class="diff-add">+&nbsp;#define APP_HTTP_STACK_BYTES 6144U</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\modules\\bmp\\bmp.h&quot;,
+  &quot;content&quot;: &quot;/* Bounded, allocation-free QVGA BMP serialization; owns no hardware. */\n#ifndef BMP_H\n#define BMP_H\n#include &lt;stdbool.h&gt;\n#include &lt;stddef.h&gt;\n#include &lt;stdint.h&gt;\n#define BMP_HEADER_BYTES 54U\n/** @brief Writes a 24-bit bottom-up QVGA BMP header.\n * @param[out] header Borrowed writable buffer of at least BMP_HEADER_BYTES bytes.\n * @param[in] capacity Buffer capacity in bytes.\n * @return true on success; false for NULL or insufficient capacity. Non-blocking.\n */\nbool bmp_header(uint8_t *header, size_t capacity);\n/** @brief Converts one MSB-first RGB565 QVGA row to BMP BGR888.\n * @param[in] source Borrowed row, exactly 640 bytes required.\n * @param[in] source_size Source length in bytes.\n * @param[out] output Borrowed writable row, at least 960 bytes required.\n * @param[in] capacity Destination capacity in bytes.\n * @return true on success; false for invalid pointers or lengths. Non-blocking.\n */\nbool bmp_row(const uint8_t *source, size_t source_size, uint8_t *output, size_t capacity);\n#endif\n&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\modules\\bmp\\bmp.c&quot;,
+  &quot;content&quot;: &quot;/* QVGA BMP serialization with explicit little-endian header fields. */\n#include \&quot;bmp.h\&quot;\n#include \&quot;app_config.h\&quot;\n#include &lt;string.h&gt;\n\n/* Serialize a BMP 32-bit field without alignment or host-endian assumptions. */\nstatic void bmp_put32(uint8_t *destination, uint32_t value)\n{\n    for (size_t index = 0U; index &lt; 4U; ++index)\n    {\n        destination[index] = (uint8_t)(value &gt;&gt; (index * 8U));\n    }\n}\n\nbool bmp_header(uint8_t *header, size_t capacity)\n{\n    if ((header == NULL) || (capacity &lt; BMP_HEADER_BYTES)) { return false; }\n    memset(header, 0, BMP_HEADER_BYTES);\n    header[0] = &#39;B&#39;; header[1] = &#39;M&#39;;\n    bmp_put32(&amp;header[2], BMP_HEADER_BYTES + APP_FRAME_WIDTH * APP_FRAME_HEIGHT * 3U);\n    bmp_put32(&amp;header[10], BMP_HEADER_BYTES);\n    bmp_put32(&amp;header[14], 40U);\n    bmp_put32(&amp;header[18], APP_FRAME_WIDTH);\n    bmp_put32(&amp;header[22], APP_FRAME_HEIGHT);\n    header[26] = 1U; header[28] = 24U;\n    bmp_put32(&amp;header[34], APP_FRAME_WIDTH * APP_FRAME_HEIGHT * 3U);\n    return true;\n}\n\nbool bmp_row(const uint8_t *source, size_t source_size, uint8_t *output, size_t capacity)\n{\n    if ((source == NULL) || (output == NULL) ||\n        (source_size != APP_FRAME_WIDTH * 2U) || (capacity &lt; APP_FRAME_WIDTH * 3U))\n    { return false; }\n    for (size_t pixel = 0U; pixel &lt; APP_FRAME_WIDTH; ++pixel)\n    {\n        uint16_t packed = (uint16_t)(((uint16_t)source[pixel * 2U] &lt;&lt; 8U) | source[pixel * 2U + 1U]);\n        uint8_t red = (uint8_t)((packed &gt;&gt; 11U) &amp; 31U);\n        uint8_t green = (uint8_t)((packed &gt;&gt; 5U) &amp; 63U);\n        uint8_t blue = (uint8_t)(packed &amp; 31U);\n        output[pixel * 3U] = (uint8_t)((blue &lt;&lt; 3U) | (blue &gt;&gt; 2U));\n        output[pixel * 3U + 1U] = (uint8_t)((green &lt;&lt; 2U) | (green &gt;&gt; 4U));\n        output[pixel * 3U + 2U] = (uint8_t)((red &lt;&lt; 3U) | (red &gt;&gt; 2U));\n    }\n    return true;\n}\n&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\interfaces\\camera_web.h&quot;,
+  &quot;content&quot;: &quot;/* Vendor-neutral startup contract for the camera HTTP appliance. */\n#ifndef CAMERA_WEB_H\n#define CAMERA_WEB_H\n/** @brief Initializes camera, HTTP server and Wi-Fi once from application startup.\n * Logs failures without resetting. Credentials left at placeholders disable Wi-Fi.\n * @pre Call once from task context. Retains SDK resources for appliance lifetime.\n * @note Camera initialization may block; networking subsequently runs asynchronously.\n */\nvoid camera_web_start(void);\n#endif\n&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\app\\app.c&quot;,
+  &quot;content&quot;: &quot;/* Appliance startup; hardware and SDK lifecycle belong to the platform adapter. */\n#include \&quot;app.h\&quot;\n#include \&quot;camera_web.h\&quot;\n\nvoid app_start(void)\n{\n    camera_web_start();\n}\n&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\app\\app.h&quot;,
+  &quot;content&quot;: &quot;/* Application entry called by the generated ESP-IDF entry point. */\n#ifndef APP_H\n#define APP_H\n/** @brief Starts the camera web appliance once from the main task.\n * @note May block during camera initialization; logs startup failures.\n */\nvoid app_start(void);\n#endif\n&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\interfaces\camera_web.h (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* Vendor-neutral startup contract for the camera HTTP appliance. */</div><div class="diff-add">+&nbsp;#ifndef CAMERA_WEB_H</div><div class="diff-add">+&nbsp;#define CAMERA_WEB_H</div><div class="diff-add">+&nbsp;/** @brief Initializes camera, HTTP server and Wi-Fi once from application startup.</div><div class="diff-add">+&nbsp; * Logs failures without resetting. Credentials left at placeholders disable Wi-Fi.</div><div class="diff-add">+&nbsp; * @pre Call once from task context. Retains SDK resources for appliance lifetime.</div><div class="diff-add">+&nbsp; * @note Camera initialization may block; networking subsequently runs asynchronously.</div><div class="diff-add">+&nbsp; */</div><div class="diff-add">+&nbsp;void camera_web_start(void);</div><div class="diff-add">+&nbsp;#endif</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (3 chunks)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.h (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* Application entry called by the generated ESP-IDF entry point. */</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.h (L3–5)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;/* Vendor-agnostic application entry point. Called once from the vendor reset hook. */</div><div class="diff-add">+&nbsp;/** @brief Starts the camera web appliance once from the main task.</div><div class="diff-add">+&nbsp; * @note May block during camera initialization; logs startup failures.</div><div class="diff-add">+&nbsp; */</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.h (L6–8)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;#endif /* APP_H */</div><div class="diff-add">+&nbsp;#endif</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (4 chunks)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.c (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* Appliance startup; hardware and SDK lifecycle belong to the platform adapter. */</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.c (L2–4)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;#include &quot;app_config.h&quot;</div><div class="diff-remove">-&nbsp;#include &quot;logger.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;camera_web.h&quot;</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.c (L5–7)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;static const char *TAG = &quot;app&quot;;</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\app\app.c (L9–10)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;    ESP_LOGI(TAG, &quot;firmware started&quot;);</div><div class="diff-add">+&nbsp;    camera_web_start();</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\modules\bmp\bmp.h (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* Bounded, allocation-free QVGA BMP serialization; owns no hardware. */</div><div class="diff-add">+&nbsp;#ifndef BMP_H</div><div class="diff-add">+&nbsp;#define BMP_H</div><div class="diff-add">+&nbsp;#include &lt;stdbool.h&gt;</div><div class="diff-add">+&nbsp;#include &lt;stddef.h&gt;</div><div class="diff-add">+&nbsp;#include &lt;stdint.h&gt;</div><div class="diff-add">+&nbsp;#define BMP_HEADER_BYTES 54U</div><div class="diff-add">+&nbsp;/** @brief Writes a 24-bit bottom-up QVGA BMP header.</div><div class="diff-add">+&nbsp; * @param[out] header Borrowed writable buffer of at least BMP_HEADER_BYTES bytes.</div><div class="diff-add">+&nbsp; * @param[in] capacity Buffer capacity in bytes.</div><div class="diff-add">+&nbsp; * @return true on success; false for NULL or insufficient capacity. Non-blocking.</div><div class="diff-add">+&nbsp; */</div><div class="diff-add">+&nbsp;bool bmp_header(uint8_t *header, size_t capacity);</div><div class="diff-add">+&nbsp;/** @brief Converts one MSB-first RGB565 QVGA row to BMP BGR888.</div><div class="diff-add">+&nbsp; * @param[in] source Borrowed row, exactly 640 bytes required.</div><div class="diff-add">+&nbsp; * @param[in] source_size Source length in bytes.</div><div class="diff-add">+&nbsp; * @param[out] output Borrowed writable row, at least 960 bytes required.</div><div class="diff-add">+&nbsp; * @param[in] capacity Destination capacity in bytes.</div><div class="diff-add">+&nbsp; * @return true on success; false for invalid pointers or lengths. Non-blocking.</div><div class="diff-add">+&nbsp; */</div><div class="diff-add">+&nbsp;bool bmp_row(const uint8_t *source, size_t source_size, uint8_t *output, size_t capacity);</div><div class="diff-add">+&nbsp;#endif</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\modules\bmp\bmp.c (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* QVGA BMP serialization with explicit little-endian header fields. */</div><div class="diff-add">+&nbsp;#include &quot;bmp.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;app_config.h&quot;</div><div class="diff-add">+&nbsp;#include &lt;string.h&gt;</div><div class="diff-add">+&nbsp;/* Serialize a BMP 32-bit field without alignment or host-endian assumptions. */</div><div class="diff-add">+&nbsp;static void bmp_put32(uint8_t *destination, uint32_t value)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    for (size_t index = 0U; index &lt; 4U; ++index)</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        destination[index] = (uint8_t)(value &gt;&gt; (index * 8U));</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;}</div><div class="diff-add">+&nbsp;bool bmp_header(uint8_t *header, size_t capacity)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    if ((header == NULL) || (capacity &lt; BMP_HEADER_BYTES)) { return false; }</div><div class="diff-add">+&nbsp;    memset(header, 0, BMP_HEADER_BYTES);</div><div class="diff-add">+&nbsp;    header[0] = &#39;B&#39;; header[1] = &#39;M&#39;;</div><div class="diff-add">+&nbsp;    bmp_put32(&amp;header[2], BMP_HEADER_BYTES + APP_FRAME_WIDTH * APP_FRAME_HEIGHT * 3U);</div><div class="diff-add">+&nbsp;    bmp_put32(&amp;header[10], BMP_HEADER_BYTES);</div><div class="diff-add">+&nbsp;    bmp_put32(&amp;header[14], 40U);</div><div class="diff-add">+&nbsp;    bmp_put32(&amp;header[18], APP_FRAME_WIDTH);</div><div class="diff-add">+&nbsp;    bmp_put32(&amp;header[22], APP_FRAME_HEIGHT);</div><div class="diff-add">+&nbsp;    header[26] = 1U; header[28] = 24U;</div><div class="diff-add">+&nbsp;    bmp_put32(&amp;header[34], APP_FRAME_WIDTH * APP_FRAME_HEIGHT * 3U);</div><div class="diff-add">+&nbsp;    return true;</div><div class="diff-add">+&nbsp;}</div><div class="diff-add">+&nbsp;bool bmp_row(const uint8_t *source, size_t source_size, uint8_t *output, size_t capacity)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    if ((source == NULL) || (output == NULL) ||</div><div class="diff-add">+&nbsp;        (source_size != APP_FRAME_WIDTH * 2U) || (capacity &lt; APP_FRAME_WIDTH * 3U))</div><div class="diff-add">+&nbsp;    { return false; }</div><div class="diff-add">+&nbsp;    for (size_t pixel = 0U; pixel &lt; APP_FRAME_WIDTH; ++pixel)</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        uint16_t packed = (uint16_t)(((uint16_t)source[pixel * 2U] &lt;&lt; 8U) | source[pixel * 2U + 1U]);</div><div class="diff-add">+&nbsp;        uint8_t red = (uint8_t)((packed &gt;&gt; 11U) &amp; 31U);</div><div class="diff-add">+&nbsp;        uint8_t green = (uint8_t)((packed &gt;&gt; 5U) &amp; 63U);</div><div class="diff-add">+&nbsp;        uint8_t blue = (uint8_t)(packed &amp; 31U);</div><div class="diff-add">+&nbsp;        output[pixel * 3U] = (uint8_t)((blue &lt;&lt; 3U) | (blue &gt;&gt; 2U));</div><div class="diff-add">+&nbsp;        output[pixel * 3U + 1U] = (uint8_t)((green &lt;&lt; 2U) | (green &gt;&gt; 4U));</div><div class="diff-add">+&nbsp;        output[pixel * 3U + 2U] = (uint8_t)((red &lt;&lt; 3U) | (red &gt;&gt; 2U));</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    return true;</div><div class="diff-add">+&nbsp;}</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\platforms\\esp32\\camera_web.c&quot;,
+  &quot;content&quot;: &quot;/* ESP-IDF camera/Wi-Fi/HTTP lifecycle. HTTP task exclusively owns frame access.\n * SDK allocations are bounded by one PSRAM frame, one server and one STA instance;\n * resources live until reset. No application heap allocations are performed.\n */\n#include \&quot;camera_web.h\&quot;\n#include \&quot;app_config.h\&quot;\n#include \&quot;bmp.h\&quot;\n#include &lt;stdbool.h&gt;\n#include &lt;stdint.h&gt;\n#include &lt;string.h&gt;\n#include \&quot;esp_camera.h\&quot;\n#include \&quot;esp_event.h\&quot;\n#include \&quot;esp_http_server.h\&quot;\n#include \&quot;esp_log.h\&quot;\n#include \&quot;esp_netif.h\&quot;\n#include \&quot;esp_psram.h\&quot;\n#include \&quot;esp_timer.h\&quot;\n#include \&quot;esp_wifi.h\&quot;\n#include \&quot;nvs_flash.h\&quot;\n\nstatic const char *TAG = \&quot;camera_web\&quot;;\nstatic bool is_camera_ready;\nstatic bool has_started;\nstatic httpd_handle_t server;\nstatic esp_timer_handle_t retry_timer;\n/* Retry state belongs only to the default event-loop task. */\nstatic uint32_t retry_ms = APP_WIFI_RETRY_MIN_MS;\nstatic uint8_t row_buffer[APP_FRAME_WIDTH * 3U];\n\n/* Serialize capture requests on the sole HTTP task and return every borrowed frame. */\nstatic esp_err_t capture_handler(httpd_req_t *request)\n{\n    if (!is_camera_ready)\n    {\n        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, \&quot;Camera unavailable; inspect serial log\&quot;);\n    }\n    int64_t started_us = esp_timer_get_time();\n    /* One queued frame may predate the request. Returning it permits a fresh capture. */\n    camera_fb_t *frame = esp_camera_fb_get();\n    if (frame != NULL) { esp_camera_fb_return(frame); }\n    frame = esp_camera_fb_get();\n    if (frame == NULL)\n    {\n        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, \&quot;Capture timeout\&quot;);\n    }\n    int64_t frame_us = (int64_t)frame-&gt;timestamp.tv_sec * 1000000LL + frame-&gt;timestamp.tv_usec;\n    bool is_valid = (frame-&gt;buf != NULL) &amp;&amp; (frame-&gt;format == PIXFORMAT_RGB565) &amp;&amp;\n        (frame-&gt;width == APP_FRAME_WIDTH) &amp;&amp; (frame-&gt;height == APP_FRAME_HEIGHT) &amp;&amp;\n        (frame-&gt;len == APP_FRAME_WIDTH * APP_FRAME_HEIGHT * 2U) &amp;&amp; (frame_us &gt;= started_us);\n    if (!is_valid)\n    {\n        ESP_LOGW(TAG, \&quot;Invalid or stale frame: %ux%u bytes=%u\&quot;, (unsigned)frame-&gt;width,\n                 (unsigned)frame-&gt;height, (unsigned)frame-&gt;len);\n        esp_camera_fb_return(frame);\n        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, \&quot;Invalid or stale RGB565 frame\&quot;);\n    }\n    uint8_t header[BMP_HEADER_BYTES];\n    esp_err_t result = bmp_header(header, sizeof(header)) ? ESP_OK : ESP_FAIL;\n    if (result == ESP_OK) { result = httpd_resp_set_type(request, \&quot;image/bmp\&quot;); }\n    if (result == ESP_OK) { result = httpd_resp_set_hdr(request, \&quot;Cache-Control\&quot;, \&quot;no-store, no-cache\&quot;); }\n    if (result == ESP_OK) { result = httpd_resp_send_chunk(request, (const char *)header, sizeof(header)); }\n    for (size_t row = APP_FRAME_HEIGHT; (row &gt; 0U) &amp;&amp; (result == ESP_OK); --row)\n    {\n        if (esp_timer_get_time() - started_us &gt; APP_CAPTURE_DEADLINE_US)\n        { result = ESP_ERR_TIMEOUT; break; }\n        size_t offset = (row - 1U) * APP_FRAME_WIDTH * 2U;\n        if (!bmp_row(&amp;frame-&gt;buf[offset], APP_FRAME_WIDTH * 2U, row_buffer, sizeof(row_buffer)))\n        { result = ESP_FAIL; break; }\n        result = httpd_resp_send_chunk(request, (const char *)row_buffer, sizeof(row_buffer));\n    }\n    esp_camera_fb_return(frame);\n    if (result == ESP_OK) { result = httpd_resp_send_chunk(request, NULL, 0U); }\n    if (result != ESP_OK) { ESP_LOGW(TAG, \&quot;Capture send failed: %s\&quot;, esp_err_to_name(result)); }\n    return result;\n}\n\n/* Timer dispatch never blocks the event task; failed connection calls are visible. */\nstatic void retry_connect(void *argument)\n{\n    (void)argument;\n    esp_err_t result = esp_wifi_connect();\n    if (result != ESP_OK) { ESP_LOGE(TAG, \&quot;Wi-Fi connect: %s\&quot;, esp_err_to_name(result)); }\n}\n\n/* Handle station lifecycle without blocking or creating duplicate server instances. */\nstatic void network_event(void *argument, esp_event_base_t base, int32_t id, void *event_data)\n{\n    (void)argument;\n    if ((base == WIFI_EVENT) &amp;&amp; (id == WIFI_EVENT_STA_START))\n    { retry_connect(NULL); }\n    else if ((base == WIFI_EVENT) &amp;&amp; (id == WIFI_EVENT_STA_DISCONNECTED))\n    {\n        esp_err_t result = esp_timer_stop(retry_timer);\n        if ((result != ESP_OK) &amp;&amp; (result != ESP_ERR_INVALID_STATE))\n        { ESP_LOGW(TAG, \&quot;Retry timer stop: %s\&quot;, esp_err_to_name(result)); }\n        result = esp_timer_start_once(retry_timer, (uint64_t)retry_ms * 1000U);\n        if (result != ESP_OK) { ESP_LOGE(TAG, \&quot;Retry schedule: %s\&quot;, esp_err_to_name(result)); }\n        ESP_LOGW(TAG, \&quot;Wi-Fi disconnected; retry in %u ms\&quot;, (unsigned)retry_ms);\n        retry_ms = (retry_ms &lt; APP_WIFI_RETRY_MAX_MS / 2U) ? retry_ms * 2U : APP_WIFI_RETRY_MAX_MS;\n    }\n    else if ((base == IP_EVENT) &amp;&amp; (id == IP_EVENT_STA_GOT_IP) &amp;&amp; (event_data != NULL))\n    {\n        retry_ms = APP_WIFI_RETRY_MIN_MS;\n        esp_err_t result = esp_timer_stop(retry_timer);\n        if ((result != ESP_OK) &amp;&amp; (result != ESP_ERR_INVALID_STATE))\n        { ESP_LOGW(TAG, \&quot;Retry timer stop: %s\&quot;, esp_err_to_name(result)); }\n        const ip_event_got_ip_t *event = event_data;\n        ESP_LOGI(TAG, \&quot;IP: \&quot; IPSTR \&quot; capture: http://\&quot; IPSTR \&quot;/capture\&quot;,\n                 IP2STR(&amp;event-&gt;ip_info.ip), IP2STR(&amp;event-&gt;ip_info.ip));\n    }\n}\n\n/* Configure native GC2145 RGB565; no JPEG capability or JPEG marker checks. */\nstatic esp_err_t initialize_camera(void)\n{\n    if (!esp_psram_is_initialized())\n    {\n        ESP_LOGE(TAG, \&quot;PSRAM unavailable; QVGA RGB565 requires 153600 frame bytes. Camera disabled.\&quot;);\n        return ESP_ERR_NO_MEM;\n    }\n    camera_config_t config = {\n        .pin_pwdn = APP_CAMERA_PWDN_GPIO, .pin_reset = APP_CAMERA_RESET_GPIO,\n        .pin_xclk = APP_CAMERA_XCLK_GPIO, .pin_sccb_sda = APP_CAMERA_SDA_GPIO,\n        .pin_sccb_scl = APP_CAMERA_SCL_GPIO,\n        .pin_d0 = APP_CAMERA_D0_GPIO, .pin_d1 = APP_CAMERA_D1_GPIO,\n        .pin_d2 = APP_CAMERA_D2_GPIO, .pin_d3 = APP_CAMERA_D3_GPIO,\n        .pin_d4 = APP_CAMERA_D4_GPIO, .pin_d5 = APP_CAMERA_D5_GPIO,\n        .pin_d6 = APP_CAMERA_D6_GPIO, .pin_d7 = APP_CAMERA_D7_GPIO,\n        .pin_vsync = APP_CAMERA_VSYNC_GPIO, .pin_href = APP_CAMERA_HREF_GPIO,\n        .pin_pclk = APP_CAMERA_PCLK_GPIO, .xclk_freq_hz = APP_CAMERA_XCLK_HZ,\n        .ledc_timer = LEDC_TIMER_0, .ledc_channel = LEDC_CHANNEL_0,\n        .pixel_format = PIXFORMAT_RGB565, .frame_size = FRAMESIZE_QVGA,\n        .fb_count = 1U, .fb_location = CAMERA_FB_IN_PSRAM,\n        .grab_mode = CAMERA_GRAB_WHEN_EMPTY\n    };\n    esp_err_t result = esp_camera_init(&amp;config);\n    if (result == ESP_OK)\n    {\n        sensor_t *sensor = esp_camera_sensor_get();\n        if ((sensor == NULL) || (sensor-&gt;id.PID != GC2145_PID))\n        {\n            ESP_LOGE(TAG, \&quot;Expected GC2145 sensor was not detected\&quot;);\n            esp_err_t cleanup = esp_camera_deinit();\n            if (cleanup != ESP_OK) { ESP_LOGW(TAG, \&quot;Camera cleanup: %s\&quot;, esp_err_to_name(cleanup)); }\n            return ESP_ERR_NOT_SUPPORTED;\n        }\n        ESP_LOGI(TAG, \&quot;GC2145 PID=0x%04x RGB565 320x240; PSRAM=%u bytes\&quot;,\n                 sensor-&gt;id.PID, (unsigned)esp_psram_get_size());\n    }\n    return result;\n}\n\n/* Initialize one RAM-credential STA and one persistent HTTP server. */\nstatic esp_err_t initialize_network(void)\n{\n    esp_err_t result = nvs_flash_init();\n    /* Never erase unrelated persistent storage automatically. */\n    if (result != ESP_OK) { return result; }\n    result = esp_netif_init();\n    if (result != ESP_OK) { return result; }\n    result = esp_event_loop_create_default();\n    if ((result != ESP_OK) &amp;&amp; (result != ESP_ERR_INVALID_STATE)) { return result; }\n    result = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_event, NULL);\n    if (result != ESP_OK) { return result; }\n    result = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, network_event, NULL);\n    if (result != ESP_OK) { return result; }\n    if (esp_netif_create_default_wifi_sta() == NULL) { return ESP_ERR_NO_MEM; }\n    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();\n    result = esp_wifi_init(&amp;init);\n    if (result != ESP_OK) { return result; }\n    result = esp_wifi_set_storage(WIFI_STORAGE_RAM);\n    if (result != ESP_OK) { return result; }\n    wifi_config_t wifi = { .sta = { .ssid = APP_WIFI_SSID, .password = APP_WIFI_PASSWORD,\n                                  .threshold.authmode = WIFI_AUTH_WPA2_PSK } };\n    result = esp_wifi_set_mode(WIFI_MODE_STA);\n    if (result == ESP_OK) { result = esp_wifi_set_config(WIFI_IF_STA, &amp;wifi); }\n    const esp_timer_create_args_t timer_args = { .callback = retry_connect, .name = \&quot;wifi_retry\&quot; };\n    if (result == ESP_OK) { result = esp_timer_create(&amp;timer_args, &amp;retry_timer); }\n    httpd_config_t http = HTTPD_DEFAULT_CONFIG();\n    http.stack_size = APP_HTTP_STACK_BYTES;\n    http.send_wait_timeout = APP_HTTP_TIMEOUT_S;\n    http.recv_wait_timeout = APP_HTTP_TIMEOUT_S;\n    http.lru_purge_enable = true;\n    if (result == ESP_OK) { result = httpd_start(&amp;server, &amp;http); }\n    const httpd_uri_t capture = { .uri = \&quot;/capture\&quot;, .method = HTTP_GET, .handler = capture_handler };\n    if (result == ESP_OK) { result = httpd_register_uri_handler(server, &amp;capture); }\n    if (result == ESP_OK) { result = esp_wifi_start(); }\n    if (result == ESP_OK) { result = esp_wifi_set_ps(WIFI_PS_NONE); }\n    return result;\n}\n\nvoid camera_web_start(void)\n{\n    if (has_started) { return; }\n    has_started = true;\n    esp_err_t result = initialize_camera();\n    is_camera_ready = (result == ESP_OK);\n    if (!is_camera_ready) { ESP_LOGE(TAG, \&quot;Camera initialization: %s\&quot;, esp_err_to_name(result)); }\n    if ((strcmp(APP_WIFI_SSID, \&quot;YOUR_WIFI_SSID\&quot;) == 0) ||\n        (strcmp(APP_WIFI_PASSWORD, \&quot;YOUR_WIFI_PASSWORD\&quot;) == 0))\n    {\n        ESP_LOGW(TAG, \&quot;Wi-Fi unset: edit APP_WIFI_SSID and APP_WIFI_PASSWORD in app_config.h\&quot;);\n        return;\n    }\n    result = initialize_network();\n    if (result != ESP_OK) { ESP_LOGE(TAG, \&quot;Network startup: %s\&quot;, esp_err_to_name(result)); }\n}\n&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\platforms\esp32\camera_web.c (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* ESP-IDF camera/Wi-Fi/HTTP lifecycle. HTTP task exclusively owns frame access.</div><div class="diff-add">+&nbsp; * SDK allocations are bounded by one PSRAM frame, one server and one STA instance;</div><div class="diff-add">+&nbsp; * resources live until reset. No application heap allocations are performed.</div><div class="diff-add">+&nbsp; */</div><div class="diff-add">+&nbsp;#include &quot;camera_web.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;app_config.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;bmp.h&quot;</div><div class="diff-add">+&nbsp;#include &lt;stdbool.h&gt;</div><div class="diff-add">+&nbsp;#include &lt;stdint.h&gt;</div><div class="diff-add">+&nbsp;#include &lt;string.h&gt;</div><div class="diff-add">+&nbsp;#include &quot;esp_camera.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;esp_event.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;esp_http_server.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;esp_log.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;esp_netif.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;esp_psram.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;esp_timer.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;esp_wifi.h&quot;</div><div class="diff-add">+&nbsp;#include &quot;nvs_flash.h&quot;</div><div class="diff-add">+&nbsp;static const char *TAG = &quot;camera_web&quot;;</div><div class="diff-add">+&nbsp;static bool is_camera_ready;</div><div class="diff-add">+&nbsp;static bool has_started;</div><div class="diff-add">+&nbsp;static httpd_handle_t server;</div><div class="diff-add">+&nbsp;static esp_timer_handle_t retry_timer;</div><div class="diff-add">+&nbsp;/* Retry state belongs only to the default event-loop task. */</div><div class="diff-add">+&nbsp;static uint32_t retry_ms = APP_WIFI_RETRY_MIN_MS;</div><div class="diff-add">+&nbsp;static uint8_t row_buffer[APP_FRAME_WIDTH * 3U];</div><div class="diff-add">+&nbsp;/* Serialize capture requests on the sole HTTP task and return every borrowed frame. */</div><div class="diff-add">+&nbsp;static esp_err_t capture_handler(httpd_req_t *request)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    if (!is_camera_ready)</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, &quot;Camera unavailable; inspect serial log&quot;);</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    int64_t started_us = esp_timer_get_time();</div><div class="diff-add">+&nbsp;    /* One queued frame may predate the request. Returning it permits a fresh capture. */</div><div class="diff-add">+&nbsp;    camera_fb_t *frame = esp_camera_fb_get();</div><div class="diff-add">+&nbsp;    if (frame != NULL) { esp_camera_fb_return(frame); }</div><div class="diff-add">+&nbsp;    frame = esp_camera_fb_get();</div><div class="diff-add">+&nbsp;    if (frame == NULL)</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, &quot;Capture timeout&quot;);</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    int64_t frame_us = (int64_t)frame-&gt;timestamp.tv_sec * 1000000LL + frame-&gt;timestamp.tv_usec;</div><div class="diff-add">+&nbsp;    bool is_valid = (frame-&gt;buf != NULL) &amp;&amp; (frame-&gt;format == PIXFORMAT_RGB565) &amp;&amp;</div><div class="diff-add">+&nbsp;        (frame-&gt;width == APP_FRAME_WIDTH) &amp;&amp; (frame-&gt;height == APP_FRAME_HEIGHT) &amp;&amp;</div><div class="diff-add">+&nbsp;        (frame-&gt;len == APP_FRAME_WIDTH * APP_FRAME_HEIGHT * 2U) &amp;&amp; (frame_us &gt;= started_us);</div><div class="diff-add">+&nbsp;    if (!is_valid)</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        ESP_LOGW(TAG, &quot;Invalid or stale frame: %ux%u bytes=%u&quot;, (unsigned)frame-&gt;width,</div><div class="diff-add">+&nbsp;                 (unsigned)frame-&gt;height, (unsigned)frame-&gt;len);</div><div class="diff-add">+&nbsp;        esp_camera_fb_return(frame);</div><div class="diff-add">+&nbsp;        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, &quot;Invalid or stale RGB565 frame&quot;);</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    uint8_t header[BMP_HEADER_BYTES];</div><div class="diff-add">+&nbsp;    esp_err_t result = bmp_header(header, sizeof(header)) ? ESP_OK : ESP_FAIL;</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_resp_set_type(request, &quot;image/bmp&quot;); }</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_resp_set_hdr(request, &quot;Cache-Control&quot;, &quot;no-store, no-cache&quot;); }</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_resp_send_chunk(request, (const char *)header, sizeof(header)); }</div><div class="diff-add">+&nbsp;    for (size_t row = APP_FRAME_HEIGHT; (row &gt; 0U) &amp;&amp; (result == ESP_OK); --row)</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        if (esp_timer_get_time() - started_us &gt; APP_CAPTURE_DEADLINE_US)</div><div class="diff-add">+&nbsp;        { result = ESP_ERR_TIMEOUT; break; }</div><div class="diff-add">+&nbsp;        size_t offset = (row - 1U) * APP_FRAME_WIDTH * 2U;</div><div class="diff-add">+&nbsp;        if (!bmp_row(&amp;frame-&gt;buf[offset], APP_FRAME_WIDTH * 2U, row_buffer, sizeof(row_buffer)))</div><div class="diff-add">+&nbsp;        { result = ESP_FAIL; break; }</div><div class="diff-add">+&nbsp;        result = httpd_resp_send_chunk(request, (const char *)row_buffer, sizeof(row_buffer));</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    esp_camera_fb_return(frame);</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_resp_send_chunk(request, NULL, 0U); }</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { ESP_LOGW(TAG, &quot;Capture send failed: %s&quot;, esp_err_to_name(result)); }</div><div class="diff-add">+&nbsp;    return result;</div><div class="diff-add">+&nbsp;}</div><div class="diff-add">+&nbsp;/* Timer dispatch never blocks the event task; failed connection calls are visible. */</div><div class="diff-add">+&nbsp;static void retry_connect(void *argument)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    (void)argument;</div><div class="diff-add">+&nbsp;    esp_err_t result = esp_wifi_connect();</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { ESP_LOGE(TAG, &quot;Wi-Fi connect: %s&quot;, esp_err_to_name(result)); }</div><div class="diff-add">+&nbsp;}</div><div class="diff-add">+&nbsp;/* Handle station lifecycle without blocking or creating duplicate server instances. */</div><div class="diff-add">+&nbsp;static void network_event(void *argument, esp_event_base_t base, int32_t id, void *event_data)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    (void)argument;</div><div class="diff-add">+&nbsp;    if ((base == WIFI_EVENT) &amp;&amp; (id == WIFI_EVENT_STA_START))</div><div class="diff-add">+&nbsp;    { retry_connect(NULL); }</div><div class="diff-add">+&nbsp;    else if ((base == WIFI_EVENT) &amp;&amp; (id == WIFI_EVENT_STA_DISCONNECTED))</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        esp_err_t result = esp_timer_stop(retry_timer);</div><div class="diff-add">+&nbsp;        if ((result != ESP_OK) &amp;&amp; (result != ESP_ERR_INVALID_STATE))</div><div class="diff-add">+&nbsp;        { ESP_LOGW(TAG, &quot;Retry timer stop: %s&quot;, esp_err_to_name(result)); }</div><div class="diff-add">+&nbsp;        result = esp_timer_start_once(retry_timer, (uint64_t)retry_ms * 1000U);</div><div class="diff-add">+&nbsp;        if (result != ESP_OK) { ESP_LOGE(TAG, &quot;Retry schedule: %s&quot;, esp_err_to_name(result)); }</div><div class="diff-add">+&nbsp;        ESP_LOGW(TAG, &quot;Wi-Fi disconnected; retry in %u ms&quot;, (unsigned)retry_ms);</div><div class="diff-add">+&nbsp;        retry_ms = (retry_ms &lt; APP_WIFI_RETRY_MAX_MS / 2U) ? retry_ms * 2U : APP_WIFI_RETRY_MAX_MS;</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    else if ((base == IP_EVENT) &amp;&amp; (id == IP_EVENT_STA_GOT_IP) &amp;&amp; (event_data != NULL))</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        retry_ms = APP_WIFI_RETRY_MIN_MS;</div><div class="diff-add">+&nbsp;        esp_err_t result = esp_timer_stop(retry_timer);</div><div class="diff-add">+&nbsp;        if ((result != ESP_OK) &amp;&amp; (result != ESP_ERR_INVALID_STATE))</div><div class="diff-add">+&nbsp;        { ESP_LOGW(TAG, &quot;Retry timer stop: %s&quot;, esp_err_to_name(result)); }</div><div class="diff-add">+&nbsp;        const ip_event_got_ip_t *event = event_data;</div><div class="diff-add">+&nbsp;        ESP_LOGI(TAG, &quot;IP: &quot; IPSTR &quot; capture: http://&quot; IPSTR &quot;/capture&quot;,</div><div class="diff-add">+&nbsp;                 IP2STR(&amp;event-&gt;ip_info.ip), IP2STR(&amp;event-&gt;ip_info.ip));</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;}</div><div class="diff-add">+&nbsp;/* Configure native GC2145 RGB565; no JPEG capability or JPEG marker checks. */</div><div class="diff-add">+&nbsp;static esp_err_t initialize_camera(void)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    if (!esp_psram_is_initialized())</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        ESP_LOGE(TAG, &quot;PSRAM unavailable; QVGA RGB565 requires 153600 frame bytes. Camera disabled.&quot;);</div><div class="diff-add">+&nbsp;        return ESP_ERR_NO_MEM;</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    camera_config_t config = {</div><div class="diff-add">+&nbsp;        .pin_pwdn = APP_CAMERA_PWDN_GPIO, .pin_reset = APP_CAMERA_RESET_GPIO,</div><div class="diff-add">+&nbsp;        .pin_xclk = APP_CAMERA_XCLK_GPIO, .pin_sccb_sda = APP_CAMERA_SDA_GPIO,</div><div class="diff-add">+&nbsp;        .pin_sccb_scl = APP_CAMERA_SCL_GPIO,</div><div class="diff-add">+&nbsp;        .pin_d0 = APP_CAMERA_D0_GPIO, .pin_d1 = APP_CAMERA_D1_GPIO,</div><div class="diff-add">+&nbsp;        .pin_d2 = APP_CAMERA_D2_GPIO, .pin_d3 = APP_CAMERA_D3_GPIO,</div><div class="diff-add">+&nbsp;        .pin_d4 = APP_CAMERA_D4_GPIO, .pin_d5 = APP_CAMERA_D5_GPIO,</div><div class="diff-add">+&nbsp;        .pin_d6 = APP_CAMERA_D6_GPIO, .pin_d7 = APP_CAMERA_D7_GPIO,</div><div class="diff-add">+&nbsp;        .pin_vsync = APP_CAMERA_VSYNC_GPIO, .pin_href = APP_CAMERA_HREF_GPIO,</div><div class="diff-add">+&nbsp;        .pin_pclk = APP_CAMERA_PCLK_GPIO, .xclk_freq_hz = APP_CAMERA_XCLK_HZ,</div><div class="diff-add">+&nbsp;        .ledc_timer = LEDC_TIMER_0, .ledc_channel = LEDC_CHANNEL_0,</div><div class="diff-add">+&nbsp;        .pixel_format = PIXFORMAT_RGB565, .frame_size = FRAMESIZE_QVGA,</div><div class="diff-add">+&nbsp;        .fb_count = 1U, .fb_location = CAMERA_FB_IN_PSRAM,</div><div class="diff-add">+&nbsp;        .grab_mode = CAMERA_GRAB_WHEN_EMPTY</div><div class="diff-add">+&nbsp;    };</div><div class="diff-add">+&nbsp;    esp_err_t result = esp_camera_init(&amp;config);</div><div class="diff-add">+&nbsp;    if (result == ESP_OK)</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        sensor_t *sensor = esp_camera_sensor_get();</div><div class="diff-add">+&nbsp;        if ((sensor == NULL) || (sensor-&gt;id.PID != GC2145_PID))</div><div class="diff-add">+&nbsp;        {</div><div class="diff-add">+&nbsp;            ESP_LOGE(TAG, &quot;Expected GC2145 sensor was not detected&quot;);</div><div class="diff-add">+&nbsp;            esp_err_t cleanup = esp_camera_deinit();</div><div class="diff-add">+&nbsp;            if (cleanup != ESP_OK) { ESP_LOGW(TAG, &quot;Camera cleanup: %s&quot;, esp_err_to_name(cleanup)); }</div><div class="diff-add">+&nbsp;            return ESP_ERR_NOT_SUPPORTED;</div><div class="diff-add">+&nbsp;        }</div><div class="diff-add">+&nbsp;        ESP_LOGI(TAG, &quot;GC2145 PID=0x%04x RGB565 320x240; PSRAM=%u bytes&quot;,</div><div class="diff-add">+&nbsp;                 sensor-&gt;id.PID, (unsigned)esp_psram_get_size());</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    return result;</div><div class="diff-add">+&nbsp;}</div><div class="diff-add">+&nbsp;/* Initialize one RAM-credential STA and one persistent HTTP server. */</div><div class="diff-add">+&nbsp;static esp_err_t initialize_network(void)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    esp_err_t result = nvs_flash_init();</div><div class="diff-add">+&nbsp;    /* Never erase unrelated persistent storage automatically. */</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { return result; }</div><div class="diff-add">+&nbsp;    result = esp_netif_init();</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { return result; }</div><div class="diff-add">+&nbsp;    result = esp_event_loop_create_default();</div><div class="diff-add">+&nbsp;    if ((result != ESP_OK) &amp;&amp; (result != ESP_ERR_INVALID_STATE)) { return result; }</div><div class="diff-add">+&nbsp;    result = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_event, NULL);</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { return result; }</div><div class="diff-add">+&nbsp;    result = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, network_event, NULL);</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { return result; }</div><div class="diff-add">+&nbsp;    if (esp_netif_create_default_wifi_sta() == NULL) { return ESP_ERR_NO_MEM; }</div><div class="diff-add">+&nbsp;    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();</div><div class="diff-add">+&nbsp;    result = esp_wifi_init(&amp;init);</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { return result; }</div><div class="diff-add">+&nbsp;    result = esp_wifi_set_storage(WIFI_STORAGE_RAM);</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { return result; }</div><div class="diff-add">+&nbsp;    wifi_config_t wifi = { .sta = { .ssid = APP_WIFI_SSID, .password = APP_WIFI_PASSWORD,</div><div class="diff-add">+&nbsp;                                  .threshold.authmode = WIFI_AUTH_WPA2_PSK } };</div><div class="diff-add">+&nbsp;    result = esp_wifi_set_mode(WIFI_MODE_STA);</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = esp_wifi_set_config(WIFI_IF_STA, &amp;wifi); }</div><div class="diff-add">+&nbsp;    const esp_timer_create_args_t timer_args = { .callback = retry_connect, .name = &quot;wifi_retry&quot; };</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = esp_timer_create(&amp;timer_args, &amp;retry_timer); }</div><div class="diff-add">+&nbsp;    httpd_config_t http = HTTPD_DEFAULT_CONFIG();</div><div class="diff-add">+&nbsp;    http.stack_size = APP_HTTP_STACK_BYTES;</div><div class="diff-add">+&nbsp;    http.send_wait_timeout = APP_HTTP_TIMEOUT_S;</div><div class="diff-add">+&nbsp;    http.recv_wait_timeout = APP_HTTP_TIMEOUT_S;</div><div class="diff-add">+&nbsp;    http.lru_purge_enable = true;</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_start(&amp;server, &amp;http); }</div><div class="diff-add">+&nbsp;    const httpd_uri_t capture = { .uri = &quot;/capture&quot;, .method = HTTP_GET, .handler = capture_handler };</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_register_uri_handler(server, &amp;capture); }</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = esp_wifi_start(); }</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = esp_wifi_set_ps(WIFI_PS_NONE); }</div><div class="diff-add">+&nbsp;    return result;</div><div class="diff-add">+&nbsp;}</div><div class="diff-add">+&nbsp;void camera_web_start(void)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    if (has_started) { return; }</div><div class="diff-add">+&nbsp;    has_started = true;</div><div class="diff-add">+&nbsp;    esp_err_t result = initialize_camera();</div><div class="diff-add">+&nbsp;    is_camera_ready = (result == ESP_OK);</div><div class="diff-add">+&nbsp;    if (!is_camera_ready) { ESP_LOGE(TAG, &quot;Camera initialization: %s&quot;, esp_err_to_name(result)); }</div><div class="diff-add">+&nbsp;    if ((strcmp(APP_WIFI_SSID, &quot;YOUR_WIFI_SSID&quot;) == 0) ||</div><div class="diff-add">+&nbsp;        (strcmp(APP_WIFI_PASSWORD, &quot;YOUR_WIFI_PASSWORD&quot;) == 0))</div><div class="diff-add">+&nbsp;    {</div><div class="diff-add">+&nbsp;        ESP_LOGW(TAG, &quot;Wi-Fi unset: edit APP_WIFI_SSID and APP_WIFI_PASSWORD in app_config.h&quot;);</div><div class="diff-add">+&nbsp;        return;</div><div class="diff-add">+&nbsp;    }</div><div class="diff-add">+&nbsp;    result = initialize_network();</div><div class="diff-add">+&nbsp;    if (result != ESP_OK) { ESP_LOGE(TAG, &quot;Network startup: %s&quot;, esp_err_to_name(result)); }</div><div class="diff-add">+&nbsp;}</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\sdkconfig.defaults&quot;,
+  &quot;content&quot;: &quot;# AI-Thinker ESP32-CAM, 4 MB flash with external PSRAM.\nCONFIG_IDF_TARGET=\&quot;esp32\&quot;\nCONFIG_ESPTOOLPY_FLASHSIZE_4MB=y\nCONFIG_ESPTOOLPY_FLASHMODE_DIO=y\nCONFIG_ESPTOOLPY_FLASHFREQ_40M=y\nCONFIG_ESP_CONSOLE_UART_BAUDRATE=115200\nCONFIG_SPIRAM=y\nCONFIG_SPIRAM_BOOT_INIT=y\nCONFIG_SPIRAM_IGNORE_NOTFOUND=y\nCONFIG_GC2145_SUPPORT=y\nCONFIG_GC_SENSOR_SUBSAMPLE_MODE=y\n&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\docs\\overview.md&quot;,
+  &quot;content&quot;: &quot;# PCB camera appliance\n\n## Intended behavior\nAI-Thinker ESP32-CAM with a GC2145 on its direct camera connector captures RGB565 at QVGA (320 x 240). GET /capture streams an uncompressed 24-bit BMP (230454 bytes) with no JPEG encode/decode step. Only one HTTP task owns camera frames and the static 960-byte conversion row. It discards a queued frame, checks the next timestamp against request time, and rejects malformed/stale frames with HTTP 503. Each SDK frame acquisition uses the driver&#39;s timeout; transmission has a 10-second overall deadline checked between rows plus a 5-second socket send timeout. No FPS or latency has been measured.\n\n## Configuration and startup\nSet APP_WIFI_SSID and APP_WIFI_PASSWORD in firmware/configs/app_config.h. Requested placeholders are intentionally retained and disable Wi-Fi until replaced. Serial is 115200 baud. Successful DHCP logs the IP and capture URL. Reconnect delays grow from 1 to 30 seconds. No credentials are logged or saved by the application. HTTP is unauthenticated and unencrypted: use only on a trusted LAN.\n\nExternal PSRAM is required by this implementation for the 153600-byte camera framebuffer. Missing PSRAM disables the camera without rebooting; it does not silently lower resolution. The generic WROOM session profile does not describe the requested camera board. Build settings target the AI-Thinker board&#39;s PSRAM, not that generic profile. SDK-managed dynamic allocations have fixed lifetime until reset (camera, Wi-Fi, HTTP and timer); startup failures are logged and not retried in a reset loop. The application performs no heap allocation and makes no fragmentation-dependent per-request allocations.\n\n## Direct connector mapping\nAI-Thinker mapping: PWDN=32, RESET=unused, XCLK=0, SCCB SDA=26/SCL=27, D0..D7=5,18,19,21,36,39,34,35, VSYNC=25, HREF=23, PCLK=22. GPIO6..11 are not used. GPIO34..39 are camera inputs. No flash LED or microSD is used. Direct connection was specified by the user; module connector electrical compatibility still requires a bench check. Disconnect GPIO0 from ground after programming because it becomes XCLK. Use stable board power and 3.3 V UART signal levels.\n\n## Modules\n- app/app.c: startup orchestration.\n- interfaces/camera_web.h: vendor-neutral startup contract.\n- platforms/esp32/camera_web.c: camera driver setup, frame ownership, Wi-Fi events and HTTP transport.\n- modules/bmp: bounded QVGA MSB-first RGB565 to BGR conversion and BMP headers. Byte order follows esp32-camera conversions/to_bmp.c. Physical color/orientation remains to be checked.\n- configs/app_config.h: pin mapping, credentials and timing.\n\nThe installed esp32-camera GC2145 driver implements RGB565 and QVGA directly. No JPEG capability gate or OV2640 tuning is added. Legitimate sensor detection and driver checks remain intact. GC2145&#39;s colorbar callback in the supplied driver is a no-op, so it must not be used as proof of a working test pattern.\n\n## Build and use\nUse Build only or Build, flash &amp; monitor in FirmGen. Allow configuration defaults to propagate when enabling PSRAM on an already-configured build. Monitor at 115200 baud. After setting credentials, open http://DEVICE_IP/capture or run tools/capture.py on a laptop with requests, numpy and opencv-python installed. The script displays individual decoded frames; it does not implement robotic-arm control or PCB classification.\n\nFor PCB size and angle measurement, calibrate lens distortion and perspective using the A4 sheet (210 x 297 mm), use diffuse lighting, and map pixels to the sheet plane. QVGA may limit small-feature accuracy. Physical board sizes/classification tolerances remain laptop application work.\n\n## Evidence and pending checks\nSource generation only: target compilation, host behavior tests and hardware capture are not yet verified. Validate BMP header/length, black/white/red/green/blue vectors, short/NULL buffers, bottom-up orientation, invalid/stale frames, client disconnect cleanup, repeated captures, Wi-Fi recovery and heap stability. On the board confirm PID 0x2145, PSRAM, a fresh OpenCV image of shape (240,320,3), colors and measured latency. Use Artifacts -&gt; Unit Tests for host test generation/execution.\n&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>create_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\tools\\capture.py&quot;,
+  &quot;content&quot;: &quot;\&quot;\&quot;\&quot;Display fresh BMP snapshots from the ESP32-CAM; no robot motion control.\&quot;\&quot;\&quot;\nimport argparse\nimport time\n\nimport cv2\nimport numpy as np\nimport requests\n\n\ndef main():\n    \&quot;\&quot;\&quot;Fetch one frame at a time with bounded waits and validate decoded dimensions.\&quot;\&quot;\&quot;\n    parser = argparse.ArgumentParser(description=__doc__)\n    parser.add_argument(\&quot;host\&quot;, help=\&quot;Camera IPv4 address printed on the serial console\&quot;)\n    args = parser.parse_args()\n    with requests.Session() as session:\n        try:\n            while True:\n                started = time.monotonic()\n                try:\n                    response = session.get(f\&quot;http://{args.host}/capture\&quot;, timeout=(3, 15))\n                    response.raise_for_status()\n                    if len(response.content) != 230454:\n                        raise ValueError(\&quot;Unexpected QVGA BMP length\&quot;)\n                    image = cv2.imdecode(np.frombuffer(response.content, dtype=np.uint8), cv2.IMREAD_COLOR)\n                    if image is None or image.shape != (240, 320, 3):\n                        raise ValueError(\&quot;Invalid QVGA image\&quot;)\n                    cv2.imshow(\&quot;PCB camera - press q to exit\&quot;, image)\n                    print(f\&quot;HTTP + decode: {(time.monotonic() - started) * 1000:.1f} ms\&quot;)\n                except (requests.RequestException, ValueError) as error:\n                    print(f\&quot;Capture failed: {error}\&quot;)\n                    time.sleep(1)\n                if cv2.waitKey(1) &amp; 0xFF == ord(\&quot;q\&quot;):\n                    break\n        finally:\n            cv2.destroyAllWindows()\n\n\nif __name__ == \&quot;__main__\&quot;:\n    main()\n&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (2 chunks)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\sdkconfig.defaults (L1–2)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;# Auto-generated defaults for the standard project layout.</div><div class="diff-add">+&nbsp;# AI-Thinker ESP32-CAM, 4 MB flash with external PSRAM.</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\sdkconfig.defaults (L3–3)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y</div><div class="diff-add">+&nbsp;CONFIG_ESPTOOLPY_FLASHMODE_DIO=y</div><div class="diff-add">+&nbsp;CONFIG_ESPTOOLPY_FLASHFREQ_40M=y</div><div class="diff-add">+&nbsp;CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200</div><div class="diff-add">+&nbsp;CONFIG_SPIRAM=y</div><div class="diff-add">+&nbsp;CONFIG_SPIRAM_BOOT_INIT=y</div><div class="diff-add">+&nbsp;CONFIG_SPIRAM_IGNORE_NOTFOUND=y</div><div class="diff-add">+&nbsp;CONFIG_GC2145_SUPPORT=y</div><div class="diff-add">+&nbsp;CONFIG_GC_SENSOR_SUBSAMPLE_MODE=y</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\tools\capture.py (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;&quot;&quot;&quot;Display fresh BMP snapshots from the ESP32-CAM; no robot motion control.&quot;&quot;&quot;</div><div class="diff-add">+&nbsp;import argparse</div><div class="diff-add">+&nbsp;import time</div><div class="diff-add">+&nbsp;import cv2</div><div class="diff-add">+&nbsp;import numpy as np</div><div class="diff-add">+&nbsp;import requests</div><div class="diff-add">+&nbsp;def main():</div><div class="diff-add">+&nbsp;    &quot;&quot;&quot;Fetch one frame at a time with bounded waits and validate decoded dimensions.&quot;&quot;&quot;</div><div class="diff-add">+&nbsp;    parser = argparse.ArgumentParser(description=__doc__)</div><div class="diff-add">+&nbsp;    parser.add_argument(&quot;host&quot;, help=&quot;Camera IPv4 address printed on the serial console&quot;)</div><div class="diff-add">+&nbsp;    args = parser.parse_args()</div><div class="diff-add">+&nbsp;    with requests.Session() as session:</div><div class="diff-add">+&nbsp;        try:</div><div class="diff-add">+&nbsp;            while True:</div><div class="diff-add">+&nbsp;                started = time.monotonic()</div><div class="diff-add">+&nbsp;                try:</div><div class="diff-add">+&nbsp;                    response = session.get(f&quot;http://{args.host}/capture&quot;, timeout=(3, 15))</div><div class="diff-add">+&nbsp;                    response.raise_for_status()</div><div class="diff-add">+&nbsp;                    if len(response.content) != 230454:</div><div class="diff-add">+&nbsp;                        raise ValueError(&quot;Unexpected QVGA BMP length&quot;)</div><div class="diff-add">+&nbsp;                    image = cv2.imdecode(np.frombuffer(response.content, dtype=np.uint8), cv2.IMREAD_COLOR)</div><div class="diff-add">+&nbsp;                    if image is None or image.shape != (240, 320, 3):</div><div class="diff-add">+&nbsp;                        raise ValueError(&quot;Invalid QVGA image&quot;)</div><div class="diff-add">+&nbsp;                    cv2.imshow(&quot;PCB camera - press q to exit&quot;, image)</div><div class="diff-add">+&nbsp;                    print(f&quot;HTTP + decode: {(time.monotonic() - started) * 1000:.1f} ms&quot;)</div><div class="diff-add">+&nbsp;                except (requests.RequestException, ValueError) as error:</div><div class="diff-add">+&nbsp;                    print(f&quot;Capture failed: {error}&quot;)</div><div class="diff-add">+&nbsp;                    time.sleep(1)</div><div class="diff-add">+&nbsp;                if cv2.waitKey(1) &amp; 0xFF == ord(&quot;q&quot;):</div><div class="diff-add">+&nbsp;                    break</div><div class="diff-add">+&nbsp;        finally:</div><div class="diff-add">+&nbsp;            cv2.destroyAllWindows()</div><div class="diff-add">+&nbsp;if __name__ == &quot;__main__&quot;:</div><div class="diff-add">+&nbsp;    main()</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\docs\overview.md (L1–1)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;# PCB camera appliance</div><div class="diff-add">+&nbsp;## Intended behavior</div><div class="diff-add">+&nbsp;AI-Thinker ESP32-CAM with a GC2145 on its direct camera connector captures RGB565 at QVGA (320 x 240). GET /capture streams an uncompressed 24-bit BMP (230454 bytes) with no JPEG encode/decode step. Only one HTTP task owns camera frames and the static 960-byte conversion row. It discards a queued frame, checks the next timestamp against request time, and rejects malformed/stale frames with HTTP 503. Each SDK frame acquisition uses the driver&#39;s timeout; transmission has a 10-second overall deadline checked between rows plus a 5-second socket send timeout. No FPS or latency has been measured.</div><div class="diff-add">+&nbsp;## Configuration and startup</div><div class="diff-add">+&nbsp;Set APP_WIFI_SSID and APP_WIFI_PASSWORD in firmware/configs/app_config.h. Requested placeholders are intentionally retained and disable Wi-Fi until replaced. Serial is 115200 baud. Successful DHCP logs the IP and capture URL. Reconnect delays grow from 1 to 30 seconds. No credentials are logged or saved by the application. HTTP is unauthenticated and unencrypted: use only on a trusted LAN.</div><div class="diff-add">+&nbsp;External PSRAM is required by this implementation for the 153600-byte camera framebuffer. Missing PSRAM disables the camera without rebooting; it does not silently lower resolution. The generic WROOM session profile does not describe the requested camera board. Build settings target the AI-Thinker board&#39;s PSRAM, not that generic profile. SDK-managed dynamic allocations have fixed lifetime until reset (camera, Wi-Fi, HTTP and timer); startup failures are logged and not retried in a reset loop. The application performs no heap allocation and makes no fragmentation-dependent per-request allocations.</div><div class="diff-add">+&nbsp;## Direct connector mapping</div><div class="diff-add">+&nbsp;AI-Thinker mapping: PWDN=32, RESET=unused, XCLK=0, SCCB SDA=26/SCL=27, D0..D7=5,18,19,21,36,39,34,35, VSYNC=25, HREF=23, PCLK=22. GPIO6..11 are not used. GPIO34..39 are camera inputs. No flash LED or microSD is used. Direct connection was specified by the user; module connector electrical compatibility still requires a bench check. Disconnect GPIO0 from ground after programming because it becomes XCLK. Use stable board power and 3.3 V UART signal levels.</div><div class="diff-add">+&nbsp;## Modules</div><div class="diff-add">+&nbsp;- app/app.c: startup orchestration.</div><div class="diff-add">+&nbsp;- interfaces/camera_web.h: vendor-neutral startup contract.</div><div class="diff-add">+&nbsp;- platforms/esp32/camera_web.c: camera driver setup, frame ownership, Wi-Fi events and HTTP transport.</div><div class="diff-add">+&nbsp;- modules/bmp: bounded QVGA MSB-first RGB565 to BGR conversion and BMP headers. Byte order follows esp32-camera conversions/to_bmp.c. Physical color/orientation remains to be checked.</div><div class="diff-add">+&nbsp;- configs/app_config.h: pin mapping, credentials and timing.</div><div class="diff-add">+&nbsp;The installed esp32-camera GC2145 driver implements RGB565 and QVGA directly. No JPEG capability gate or OV2640 tuning is added. Legitimate sensor detection and driver checks remain intact. GC2145&#39;s colorbar callback in the supplied driver is a no-op, so it must not be used as proof of a working test pattern.</div><div class="diff-add">+&nbsp;## Build and use</div><div class="diff-add">+&nbsp;Use Build only or Build, flash &amp; monitor in FirmGen. Allow configuration defaults to propagate when enabling PSRAM on an already-configured build. Monitor at 115200 baud. After setting credentials, open http://DEVICE_IP/capture or run tools/capture.py on a laptop with requests, numpy and opencv-python installed. The script displays individual decoded frames; it does not implement robotic-arm control or PCB classification.</div><div class="diff-add">+&nbsp;For PCB size and angle measurement, calibrate lens distortion and perspective using the A4 sheet (210 x 297 mm), use diffuse lighting, and map pixels to the sheet plane. QVGA may limit small-feature accuracy. Physical board sizes/classification tolerances remain laptop application work.</div><div class="diff-add">+&nbsp;## Evidence and pending checks</div><div class="diff-add">+&nbsp;Source generation only: target compilation, host behavior tests and hardware capture are not yet verified. Validate BMP header/length, black/white/red/green/blue vectors, short/NULL buffers, bottom-up orientation, invalid/stale frames, client disconnect cleanup, repeated captures, Wi-Fi recovery and heap stability. On the board confirm PID 0x2145, PSRAM, a fresh OpenCV image of shape (240,320,3), colors and measured latency. Use Artifacts -&gt; Unit Tests for host test generation/execution.</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        <div class="msg-text"><p>Created the firmware source in <code>pcb_camera</code> with:</p>
+<ul><li><strong>GC2145 RGB565 capture at 320×240</strong>, without JPEG-only startup checks.</li><li><strong><code>GET /capture</code> returning an uncompressed BMP</strong>, converted one row at a time.</li><li>Wi-Fi placeholders in <code>firmware/configs/app_config.h</code>.</li><li>IP address and capture URL logging at <strong>115200 baud</strong>.</li><li>Camera-error responses and Wi-Fi reconnection handling.</li><li>Laptop viewer: <code>tools/capture.py</code>.</li><li>Documentation: <code>firmware/docs/overview.md</code>.</li></ul>
+<p><strong>Not yet compiled or hardware-tested.</strong> This implementation requires working external PSRAM; missing PSRAM disables capture rather than changing your requested resolution. Replace the Wi-Fi placeholders before expecting a connection.</p>
+<p>The <strong>Firmware Topology</strong> panel is in the left sidebar for reviewing configuration.</p>
+<ul><li>[Build, flash &amp; monitor]</li><li>[Build only]</li></ul></div>
+      </div>
+    </div>
+
+    <div class="msg user-msg">
+      <div class="msg-avatar user-avatar">U</div>
+      <div class="msg-bubble user-bubble">
+        <div class="msg-text">Build only<br></div>
+        
+      </div>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_build</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;build&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;target&quot;: &quot;esp32&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✗ Build failed: 1 error(s) — first: esp_http_server.h: No such file or directory [missing_header]
+
+── Error 1/1 (fatal) ──
+File: D:/Frimware Directory&#39;/my_firmware/pcb_camera/firmware/platforms/esp32/camera_web.c:13:10
+Kind: missing_header
+Message: esp_http_server.h: No such file or directory
+Cause: Component dependency not declared — &#39;esp_http_server.h&#39; is provided by the &#39;esp_http_server&#39; component, but it is not in REQUIRES
+Fix: Add &#39;esp_http_server&#39; to REQUIRES in main/CMakeLists.txt
+Suggested next steps:
+- esp32_build (Retry build after applying fix from diagnostics above)</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_component</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;api&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;component&quot;: &quot;&quot;,
+  &quot;version&quot;: &quot;&quot;,
+  &quot;query&quot;: &quot;&quot;,
+  &quot;header&quot;: &quot;esp_http_server.h&quot;,
+  &quot;symbol&quot;: &quot;httpd_start&quot;,
+  &quot;idf_version&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+
+        <details class="tool-call">
+          <summary>🔧 <strong>cat</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;paths&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\main\\CMakeLists.txt&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>Paths found:
+D:\Frimware Directory&#39;\my_firmware\pcb_camera\main\CMakeLists.txt
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Found 1 source(s) for &#39;esp_http_server.h&#39; — use these exact signatures.
+
+// ===== D:/PCB Cupid/Prerequisites (1)/Prerequisites/06_ESP-IDF/esp-idf-release-v5.5/components/esp_http_server/include/esp_http_server.h =====
+  280       *
+  281       * Available options are:
+  282       *     1) NULL : Internally do basic matching using `strncmp()`
+  283       *     2) `httpd_uri_match_wildcard()` : URI wildcard matcher
+  284       *
+  285       * Users can implement their own matching functions (See description
+  286       * of the `httpd_uri_match_func_t` function prototype)
+  287       */
+  288      httpd_uri_match_func_t uri_match_fn;
+  289  } httpd_config_t;
+  290  
+  291  /**
+  292   * @brief Starts the web server
+  293   *
+  294   * Create an instance of HTTP server and allocate memory/resources for it
+  295   * depending upon the specified configuration.
+  296   *
+  297   * Example usage:
+  298   * @code{c}
+  299   *
+  300   * //Function for starting the webserver
+  301   * httpd_handle_t start_webserver(void)
+  302   * {
+  303   *      // Generate default configuration
+  304   *      httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  305   *
+  306   *      // Empty handle to http_server
+  307   *      httpd_handle_t server = NULL;
+  308   *
+  309   *      // Start the httpd server
+  310   *      if (httpd_start(&amp;server, &amp;config) == ESP_OK) {
+  311   *          // Register URI handlers
+  312   *          httpd_register_uri_handler(server, &amp;uri_get);
+  313   *          httpd_register_uri_handler(server, &amp;uri_post);
+  314   *      }
+  315   *      // If server failed to start, handle will be NULL
+  316   *      return server;
+  317   * }
+  318   *
+  319   * @endcode
+  320   *
+  321   * @param[in]  config   Configuration for new instance of the server
+  322   * @param[out] handle   Handle to newly created instance of the server. NULL on error
+  323   * @return
+  324   *  - ESP_OK    : Instance created successfully
+  325   *  - ESP_ERR_INVALID_ARG      : Null argument(s)
+  326   *  - ESP_ERR_HTTPD_ALLOC_MEM  : Failed to allocate memory for instance
+  327   *  - ESP_ERR_HTTPD_TASK       : Failed to launch server task
+  328   */
+  329  esp_err_t httpd_start(httpd_handle_t *handle, const httpd_config_t *config);
+  330  
+  331  /**
+  332   * @brief Stops the web server
+  333   *
+  334   * Deallocates memory/resources used by an HTTP server instance and
+  335   * deletes it. Once deleted the handle can no longer be used for accessing
+  336   * the instance.
+  337   *
+  338   * Example usage:
+  339   * @code{c}
+</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>update_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\main\\CMakeLists.txt&quot;,
+  &quot;old_str&quot;: &quot;REQUIRES esp_driver_gpio esp_timer esp_wifi esp_event nvs_flash freertos log)&quot;,
+  &quot;replacement&quot;: &quot;REQUIRES esp_driver_gpio esp_timer esp_wifi esp_event esp_netif esp_http_server esp_psram nvs_flash freertos log)&quot;,
+  &quot;multiple&quot;: false,
+  &quot;edits&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\main\CMakeLists.txt (L14–15)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;    REQUIRES esp_driver_gpio esp_timer esp_wifi esp_event nvs_flash freertos log)</div><div class="diff-add">+&nbsp;    REQUIRES esp_driver_gpio esp_timer esp_wifi esp_event esp_netif esp_http_server esp_psram nvs_flash freertos log)</div></div>
+          <div class="diff-note">
+            <div class="diff-note-label">Note to the model</div>
+            <div class="diff-note-body">The edited lines now read:
+  12 |     SRCS &quot;entry.c&quot; ${APP_SOURCES}
+  13 |     INCLUDE_DIRS &quot;.&quot; ${FW_INCLUDE_DIRS}
+  14 |     REQUIRES esp_driver_gpio esp_timer esp_wifi esp_event esp_netif esp_http_server esp_psram nvs_flash freertos log)</div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_check</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;files&quot;: &quot;firmware/platforms/esp32/camera_web.c&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✗ 1 issue(s) found across 1 file(s) (20.8s)
+
+── Error 1/1 (error) ──
+File: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\platforms\esp32\camera_web.c:35:45
+Kind: undeclared_identifier
+Message: &#39;HTTPD_503_SERVICE_UNAVAILABLE&#39; undeclared (first use in this function)
+Cause: Identifier &#39;HTTPD_503_SERVICE_UNAVAILABLE&#39; is used but not declared — missing #include or declaration.
+Fix: Declare &#39;HTTPD_503_SERVICE_UNAVAILABLE&#39; or include the header that declares it.
+Suggested next steps:
+- esp32_check (Re-run after fixing the errors above)
+- esp32_build (Run a full build once esp32_check is clean)</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>update_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\platforms\\esp32\\camera_web.c&quot;,
+  &quot;old_str&quot;: &quot;&quot;,
+  &quot;replacement&quot;: &quot;&quot;,
+  &quot;multiple&quot;: false,
+  &quot;edits&quot;: &quot;[{\&quot;old_str\&quot;:\&quot;/* Serialize capture requests on the sole HTTP task and return every borrowed frame. */\&quot;,\&quot;replacement\&quot;:\&quot;/* Set the explicit status because ESP-IDF&#39;s error enum has no 503 member. */\\nstatic esp_err_t capture_unavailable(httpd_req_t *request, const char *reason)\\n{\\n    esp_err_t result = httpd_resp_set_status(request, \\\&quot;503 Service Unavailable\\\&quot;);\\n    if (result == ESP_OK) { result = httpd_resp_set_type(request, \\\&quot;text/plain\\\&quot;); }\\n    if (result == ESP_OK) { result = httpd_resp_send(request, reason, HTTPD_RESP_USE_STRLEN); }\\n    return result;\\n}\\n\\n/* Serialize capture requests on the sole HTTP task and return every borrowed frame. */\&quot;},{\&quot;old_str\&quot;:\&quot;httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, \&quot;,\&quot;replacement\&quot;:\&quot;capture_unavailable(request, \&quot;,\&quot;multiple\&quot;:true}]&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (4 chunks)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\platforms\esp32\camera_web.c (L30–30)</div>
+          <div class="diff-body"><div class="diff-add">+&nbsp;/* Set the explicit status because ESP-IDF&#39;s error enum has no 503 member. */</div><div class="diff-add">+&nbsp;static esp_err_t capture_unavailable(httpd_req_t *request, const char *reason)</div><div class="diff-add">+&nbsp;{</div><div class="diff-add">+&nbsp;    esp_err_t result = httpd_resp_set_status(request, &quot;503 Service Unavailable&quot;);</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_resp_set_type(request, &quot;text/plain&quot;); }</div><div class="diff-add">+&nbsp;    if (result == ESP_OK) { result = httpd_resp_send(request, reason, HTTPD_RESP_USE_STRLEN); }</div><div class="diff-add">+&nbsp;    return result;</div><div class="diff-add">+&nbsp;}</div></div>
+          <div class="diff-note">
+            <div class="diff-note-label">Note to the model</div>
+            <div class="diff-note-body">The edited lines now read:
+  28 | static uint8_t row_buffer[APP_FRAME_WIDTH * 3U];
+  29 | 
+  30 | /* Set the explicit status because ESP-IDF&#39;s error enum has no 503 member. */
+  31 | static esp_err_t capture_unavailable(httpd_req_t *request, const char *reason)
+  32 | {
+  33 |     esp_err_t result = httpd_resp_set_status(request, &quot;503 Service Unavailable&quot;);
+  34 |     if (result == ESP_OK) { result = httpd_resp_set_type(request, &quot;text/plain&quot;); }
+  35 |     if (result == ESP_OK) { result = httpd_resp_send(request, reason, HTTPD_RESP_USE_STRLEN); }
+  36 |     return result;
+  37 | }
+  38 | 
+  39 | /* Serialize capture requests on the sole HTTP task and return every borrowed frame. */
+  40 | static esp_err_t capture_handler(httpd_req_t *request)
+...
+  42 |     if (!is_camera_ready)
+  43 |     {
+... (3 more lines changed, lines 44-64)</div>
+          </div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\platforms\esp32\camera_web.c (L35–36)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, &quot;Camera unavailable; inspect serial log&quot;);</div><div class="diff-add">+&nbsp;        return capture_unavailable(request, &quot;Camera unavailable; inspect serial log&quot;);</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\platforms\esp32\camera_web.c (L44–45)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, &quot;Capture timeout&quot;);</div><div class="diff-add">+&nbsp;        return capture_unavailable(request, &quot;Capture timeout&quot;);</div></div>
+        </div>
+
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\platforms\esp32\camera_web.c (L55–56)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;        return httpd_resp_send_err(request, HTTPD_503_SERVICE_UNAVAILABLE, &quot;Invalid or stale RGB565 frame&quot;);</div><div class="diff-add">+&nbsp;        return capture_unavailable(request, &quot;Invalid or stale RGB565 frame&quot;);</div></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_check</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;files&quot;: &quot;firmware/platforms/esp32/camera_web.c&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ No issues found in 1 file(s) (0.8s)
+Suggested next steps:
+- esp32_build (Syntax clean — run a full build to link and produce the binary)</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_build</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;build&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;target&quot;: &quot;esp32&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Built successfully in 200.3s
+Suggested next steps:
+- esp32_device (Flash the built firmware to device)</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>update_textdoc</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\docs\\overview.md&quot;,
+  &quot;old_str&quot;: &quot;Source generation only: target compilation, host behavior tests and hardware capture are not yet verified.&quot;,
+  &quot;replacement&quot;: &quot;ESP32 target compilation and linking passed in the Build only run. Missing HTTP component dependencies and the unavailable SDK HTTP-503 enum were corrected; the changed platform source also passed syntax checking. Host behavior tests and hardware capture have not run. No firmware was flashed. PSRAM initialization, sensor detection, Wi-Fi connectivity, frame freshness and OpenCV decoding remain unverified.&quot;,
+  &quot;multiple&quot;: false,
+  &quot;edits&quot;: &quot;&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg diff-msg">
+      <details class="diff-details">
+        <summary>📝 Code changes (1 chunk)</summary>
+        
+        <div class="diff-chunk">
+          <div class="diff-header">📄 edit: D:\Frimware Directory&#39;\my_firmware\pcb_camera\firmware\docs\overview.md (L29–30)</div>
+          <div class="diff-body"><div class="diff-remove">-&nbsp;Source generation only: target compilation, host behavior tests and hardware capture are not yet verified. Validate BMP header/length, black/white/red/green/blue vectors, short/NULL buffers, bottom-up orientation, invalid/stale frames, client disconnect cleanup, repeated captures, Wi-Fi recovery and heap stability. On the board confirm PID 0x2145, PSRAM, a fresh OpenCV image of shape (240,320,3), colors and measured latency. Use Artifacts -&gt; Unit Tests for host test generation/execution.</div><div class="diff-add">+&nbsp;ESP32 target compilation and linking passed in the Build only run. Missing HTTP component dependencies and the unavailable SDK HTTP-503 enum were corrected; the changed platform source also passed syntax checking. Host behavior tests and hardware capture have not run. No firmware was flashed. PSRAM initialization, sensor detection, Wi-Fi connectivity, frame freshness and OpenCV decoding remain unverified. Validate BMP header/length, black/white/red/green/blue vectors, short/NULL buffers, bottom-up orientation, invalid/stale frames, client disconnect cleanup, repeated captures, Wi-Fi recovery and heap stability. On the board confirm PID 0x2145, PSRAM, a fresh OpenCV image of shape (240,320,3), colors and measured latency. Use Artifacts -&gt; Unit Tests for host test generation/execution.</div></div>
+          <div class="diff-note">
+            <div class="diff-note-label">Note to the model</div>
+            <div class="diff-note-body">The edited lines now read:
+  27 | 
+  28 | ## Evidence and pending checks
+  29 | ESP32 target compilation and linking passed in the Build only run. Missing HTTP component dependencies and the unavailable SDK HTTP-503 enum were corrected; the changed platform source also passed syn …</div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        
+        <details class="tool-call">
+          <summary>🔧 <strong>mcu_docs</strong></summary>
+          <pre class="code-block"><code>{
+  &quot;operation&quot;: &quot;generate&quot;,
+  &quot;project_path&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera&quot;,
+  &quot;title&quot;: &quot;PCB Camera Web Server&quot;,
+  &quot;brief&quot;: &quot;Captures GC2145 QVGA RGB565 frames and serves uncompressed BMP snapshots over Wi-Fi for laptop OpenCV processing.&quot;,
+  &quot;mainpage&quot;: &quot;D:\\Frimware Directory&#39;\\my_firmware\\pcb_camera\\firmware\\docs\\overview.md&quot;
+}</code></pre>
+        </details>
+      </div>
+    </div>
+
+    <div class="msg tool-msg">
+      <details class="tool-result tool-ok">
+        <summary>✅ Tool result</summary>
+        <pre class="code-block"><code>✓ Documentation generated: D:\Frimware Directory&#39;\my_firmware\pcb_camera\.firmgen\docs\api\html\index.html</code></pre>
+      </details>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        <div class="msg-text"><p><strong>Build passed</strong> for <code>pcb_camera</code> targeting ESP32.</p>
+<p>Fixed during compilation:</p>
+<ul><li>Missing HTTP server component dependencies.</li><li>An unsupported SDK HTTP-503 enum; replaced with an explicit <code>503 Service Unavailable</code> response.</li></ul>
+<p><strong>No firmware was flashed.</strong> Camera capture, PSRAM, Wi-Fi connectivity and OpenCV decoding remain untested. The Wi-Fi placeholders are still present and intentionally prevent connection until replaced in <code>firmware/configs/app_config.h</code>.</p>
+<p>Documentation generated at: <code>pcb_camera/.firmgen/docs/api/html/index.html</code></p>
+<p>For the design specification, use <strong>Artifacts → Design Doc</strong> after reviewing the Firmware Topology diagrams.</p></div>
+      </div>
+    </div>
+
+    <div class="msg user-msg">
+      <div class="msg-avatar user-avatar">U</div>
+      <div class="msg-bubble user-bubble">
+        <div class="msg-text">U have given me 4 files,State me what are purpose each file is used and in which board to apply it ?<br></div>
+        
+      </div>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        <div class="msg-text"><p>The firmware is intended for <strong>one board: the AI-Thinker ESP32-CAM with your GC2145 camera connected directly to its camera connector</strong>. It is not intended for a plain ESP32-WROOM development board without the camera hardware and PSRAM.</p>
+<p>I can’t tell which <strong>four files</strong> you received from this message alone. If you mean the usual compiled firmware files, their purposes are:</p>
+<p>| File | Purpose | Where it goes | |---|---|---| | <code>bootloader.bin</code> | Starts the ESP32 and loads the application. | ESP32-CAM flash, normally at <strong>0x1000</strong> | | <code>partition-table.bin</code> | Defines how flash memory is divided between the application and storage. | Same board, normally at <strong>0x8000</strong> | | <code>pcb_camera.bin</code> | The actual camera, Wi-Fi and <code>/capture</code> web-server application. | Same board, normally at <strong>0x10000</strong> | | Flash instructions/configuration file | Tells the flashing tool which binaries to write and their addresses. <strong>Not itself firmware.</strong> | Used on your computer |</p>
+<p><strong>Those names and addresses are typical—use the generated flash configuration to confirm them before manually flashing.</strong> If one file is a <strong>merged <code>.bin</code></strong>, it may contain the other images and must be flashed differently.</p>
+<p>Also, the current build still contains <code>YOUR<em>WIFI</em>SSID</code> and <code>YOUR<em>WIFI</em>PASSWORD</code>. Replace these in <code>firmware/configs/app_config.h</code> and rebuild before expecting Wi-Fi access.</p>
+<p>Send the four filenames so I can explain your exact files rather than assume:</p>
+<ul><li>[List four filenames: ___]</li></ul></div>
+      </div>
+    </div>
+
+    <div class="msg user-msg">
+      <div class="msg-avatar user-avatar">U</div>
+      <div class="msg-bubble user-bubble">
+        <div class="msg-text">List four filename: camera_web.c,overview.md,<br></div>
+        
+      </div>
+    </div>
+
+    <div class="msg assistant-msg">
+      <div class="msg-avatar assistant-avatar">AI</div>
+      <div class="msg-bubble assistant-bubble">
+        <div class="msg-text"><p>You’ve listed <strong>two files so far</strong>. Here is what each does:</p>
+<p>| File | Purpose | Where it is used | |---|---|---| | <strong><code>camera_web.c</code></strong> | Initializes the GC2145 camera in <strong>RGB565, 320×240</strong>, connects to Wi-Fi, prints the IP address, and handles <strong><code>/capture</code></strong>, returning a BMP image. It also handles capture errors and Wi-Fi reconnection. | Compiled into firmware for your <strong>AI-Thinker ESP32-CAM with the GC2145 camera</strong>. You do <strong>not</strong> upload this <code>.c</code> file directly; the build converts it into the firmware binary. | | <strong><code>overview.md</code></strong> | Human-readable documentation describing configuration, camera pin connections, module purposes, usage instructions, and testing limitations. | Read on your <strong>laptop/PC</strong>. It is <strong>not flashed to any board</strong>. |</p>
+<p><strong>Important:</strong> <code>camera<em>web.c</code> depends on the other project files and ESP-IDF libraries—it is not a standalone program. Build and flash the <strong>whole <code>pcb</em>camera</code> project</strong>.</p>
+<p>Send the remaining two filenames for their explanations:</p>
+<ul><li>[List remaining filenames: ___]</li></ul></div>
+      </div>
+    </div>
+    </div>
+
+    <div class="export-footer">
+      Exported from CraftifAI &mdash; December 19, 2026 at 12:02 PM
+    </div>
+
+  </div>
+</body>
+</html>
